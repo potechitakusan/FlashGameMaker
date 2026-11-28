@@ -51,7 +51,7 @@ export function mount({ config, area, status, signal, palette, isRunning, makeGa
   let phaseTime = 0;
   let shotTime = 0;
   let hostileTime;
-  let cursor;
+  let drag;
   let waveNumber = 0;
   let formation = 0;
   let waveBorn = 0;
@@ -419,25 +419,31 @@ export function mount({ config, area, status, signal, palette, isRunning, makeGa
   }
 
   const move = event => {
-    if (!isRunning() || cursor !== event.pointerId) return;
-    const bounds = canvas.getBoundingClientRect();
+    if (!isRunning() || drag?.id !== event.pointerId) return;
+    const bounds = drag.surface.getBoundingClientRect();
     ship.target = limit((event.clientX - bounds.left) / bounds.width * width, 18, width - 18);
   };
-  canvas.addEventListener('pointerdown', event => {
-    if (!isRunning() || event.button !== 0 || cursor !== undefined) return;
-    cursor = event.pointerId;
-    canvas.setPointerCapture(cursor);
+  layout.addEventListener('pointerdown', event => {
+    if (!isRunning() || event.button !== 0 || drag || event.target.closest('button, a')) return;
+    const surface = gallery.element.contains(event.target) ? gallery.element : canvas;
+    drag = { id: event.pointerId, surface };
+    layout.setPointerCapture(drag.id);
     move(event);
   }, { signal });
-  canvas.addEventListener('pointermove', move, { signal });
-  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(event, e => {
-    if (cursor === e.pointerId) cursor = undefined;
+  layout.addEventListener('pointermove', move, { signal });
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) layout.addEventListener(event, e => {
+    if (drag?.id === e.pointerId) drag = undefined;
   }, { signal });
-  const release = () => { cursor = undefined; ship.target = ship.x; };
+  const release = () => {
+    const id = drag?.id;
+    drag = undefined;
+    if (id !== undefined && layout.hasPointerCapture(id)) layout.releasePointerCapture(id);
+    ship.target = ship.x;
+  };
   document.addEventListener('visibilitychange', release, { signal });
   const held = heldKeys(signal);
   if (!settings.autoFire) connectTouch(controls, [{ icon: '✦', label: 'ショット', act: shoot, repeat: 130 }], isRunning, signal);
-  controls.append(el('p', 'hint', '盤面を左右になぞって機体を移動'), notice);
+  controls.append(el('p', 'hint', '盤面や画像を左右になぞって機体を移動'), notice);
   startPhase();
   updateStats();
   const pause = loop(step, draw, signal);
