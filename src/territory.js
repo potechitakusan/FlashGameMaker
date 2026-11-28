@@ -9,7 +9,7 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
   const { claimed, targetCells } = board;
   const canvasWidth = Math.min(540, width);
   const canvasHeight = Math.round(canvasWidth * height / width);
-  const { card, canvas, ctx } = boardCard('territory-board', canvasWidth, canvasHeight, 'イラスト陣取りの盤面', 'CAPTURE FIELD', '描線で区画を閉じる');
+  const { card, canvas, ctx } = boardCard('territory-board', canvasWidth, canvasHeight, 'イラスト陣取りの盤面', 'CAPTURE FIELD', 'なぞって線を引く');
   const stats = statRow(status, ['キャラ確保率', '目標', '残り回数']);
   const controls = el('div', 'play-controls');
   area.append(card, controls);
@@ -24,6 +24,7 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
   let lives = settings.lives;
   let captured = 0;
   let drawing = false;
+  let swipe = null;
   const trail = new Set();
   const hazards = Array.from({ length: settings.hazards }, (_, index) => ({
     x: columns * (.30 + .4 * (index + 1) / (settings.hazards + 1)), y: rows * (.32 + (index % 2) * .28),
@@ -39,13 +40,18 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
     paintButton.setAttribute('aria-pressed', String(drawing));
   }
 
-  function move(dx, dy) {
+  // Buttons and keys leave claimed ground only while drawing is switched on, so a slip along the border
+  // does not start a line. A swipe is a deliberate direction, so it switches drawing on by itself.
+  function move(dx, dy, startsLine = false) {
     const tx = x + dx;
     const ty = y + dy;
     if (tx < 0 || ty < 0 || tx >= columns || ty >= rows) return;
     const index = ty * columns + tx;
-    if (!claimed[index] && !drawing) return;
     if (trail.has(index)) return;
+    if (!claimed[index] && !drawing) {
+      if (!startsLine) return;
+      toggleDrawing();
+    }
     x = tx;
     y = ty;
     if (claimed[index]) {
@@ -69,8 +75,32 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
   const buttons = connectTouch(controls, [...moves, { icon: '✎', label: '描線', act: toggleDrawing, keys: [' '] }], isRunning, signal);
   const paintButton = buttons[4];
   paintButton.setAttribute('aria-pressed', 'false');
-  controls.append(el('p', 'hint', '描線を押して未確保の区画に入り、境界まで線をつなぎます。'));
+  controls.append(el('p', 'hint', '盤面をなぞるか、描線を押してボタンで線を引きます。'));
   update();
+
+  // The marker follows the finger's travel one cell at a time, wherever on the board the finger is.
+  canvas.addEventListener('pointerdown', event => {
+    if (!isRunning() || event.button !== 0) return;
+    canvas.setPointerCapture(event.pointerId);
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  }, { signal });
+  canvas.addEventListener('pointermove', event => {
+    if (!swipe || event.pointerId !== swipe.id || !isRunning()) return;
+    const unit = Math.max(10, canvas.clientWidth / columns);
+    while (swipe && !signal.aborted) {
+      const dx = event.clientX - swipe.x;
+      const dy = event.clientY - swipe.y;
+      const horizontal = Math.abs(dx) >= Math.abs(dy);
+      const sign = Math.sign(horizontal ? dx : dy);
+      if (Math.abs(horizontal ? dx : dy) < unit) break;
+      // Each step restarts the other axis, so a slanted drag does not add up to a stray turn.
+      swipe = horizontal ? { ...swipe, x: swipe.x + sign * unit, y: event.clientY } : { ...swipe, x: event.clientX, y: swipe.y + sign * unit };
+      move(horizontal ? sign : 0, horizontal ? 0 : sign, true);
+    }
+  }, { signal });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    canvas.addEventListener(type, event => { if (event.pointerId === swipe?.id) swipe = null; }, { signal });
+  }
 
   function blocked(tx, ty) { return tx < 0 || tx >= columns || ty < 0 || ty >= rows || claimed[Math.floor(ty) * columns + Math.floor(tx)]; }
 
@@ -86,6 +116,8 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
       trail.clear();
       toggleDrawing();
       ({ x, y } = anchor);
+      // The finger has to touch down again, so the lost line is not redrawn by the same swipe.
+      swipe = null;
       lives--;
       sfx('hurt');
       update();
