@@ -228,7 +228,7 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
     assert.equal(manifest.allowSave, false);
     assert.match(manifest.id, /^[0-9a-f]{12}$/);
     assert.match(manifest.consentKey, /^[0-9a-f]{12}$/);
-    if (game === 'breaker') assert.equal(stage.regions.length, 48);
+    if (['territory', 'shooter', 'breaker'].includes(game)) assert.equal(stage.regions.length, 48);
     if (game === 'jigsaw') {
       const tileWidth = stage.width / 4;
       const tileHeight = stage.height / 6;
@@ -237,7 +237,6 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
         left: index % 4 * tileWidth, top: Math.floor(index / 4) * tileHeight, width: tileWidth, height: tileHeight,
       })));
     }
-    if (game === 'shooter') assert.equal(stage.regions.length, 48);
     if (game === 'shooter' || game === 'territory') {
       const boss = await readFile(path.join(output, 'enemies', 'paper', 'boss.webp'));
       assert.deepEqual(boss, await readFile(new URL('../assets/enemies/paper/boss.webp', import.meta.url)));
@@ -415,6 +414,8 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
   assert.equal(Object.keys(shooter.archives).length, 49);
   assert.ok(shooter.assets['enemies/flat/boss.webp']);
   const territory = await get('border');
+  assert.equal(Object.keys(territory.archives).length, 49);
+  assert.ok(territory.archives['border-s1-part-47']);
   const enemyAsset = 'enemies/paper/boss.webp';
   assert.equal(territory.assets[enemyAsset], await readFile(path.join(online, enemyAsset), 'base64'));
   const jigsaw = await get('jigsaw');

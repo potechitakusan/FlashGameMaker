@@ -12,7 +12,7 @@ const zipDir = path.join(root, 'node_modules', '@zip.js', 'zip.js');
 const common = ['style.css', 'app.js', 'game-ui.js', 'vault.js', 'catalog.js', 'ui.js', 'sound.js', 'round-rules.js'];
 const input = file => sharp(file, { limitInputPixels: 30_000_000 });
 const tileGrid = [tileColumns, tileRows];
-const rewardGrids = { shooter: tileGrid, breaker: tileGrid, jigsaw: [jigsawColumns, jigsawRows] };
+const rewardGrids = { territory: tileGrid, shooter: tileGrid, breaker: tileGrid, jigsaw: [jigsawColumns, jigsawRows] };
 
 // Sizes every stage of one game. A stage with its own base takes its size from that image;
 // a stage without one starts from the previous reward and keeps that stage's size.

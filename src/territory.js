@@ -1,6 +1,6 @@
 import { aimBeam, beamTouches, boardDimensions, closeTrail, launchBarrier, makeBoard } from './territory-model.js';
 import { sfx } from './sound.js';
-import { boardCard, connectTouch, el, loop, repeatPress, statRow } from './ui.js';
+import { boardCard, button, connectTouch, el, loop, repeatPress, statRow } from './ui.js';
 
 const swipeThreshold = 12;
 const moveRepeat = 90;
@@ -9,8 +9,8 @@ const beamTravel = .16;
 const beamEnd = chargeTime + beamTravel + 3;
 const beamReach = age => Math.min(1, (age - chargeTime) / beamTravel);
 
-export function mount({ config, area, status, signal, palette, isRunning, baseUrl, assetUrl, finish, level = 0 }) {
-  const { settings, width, height, enemyPack } = config;
+export function mount({ config, area, status, signal, palette, isRunning, baseUrl, assetUrl, openPart, finish, level = 0 }) {
+  const { settings, width, height, enemyPack, regions = [] } = config;
   const { columns, rows } = boardDimensions(width, height);
   const board = makeBoard(columns, rows, settings.mask);
   const { claimed, targetCells } = board;
@@ -21,12 +21,34 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
   const controls = el('div', 'play-controls');
   const notice = el('p', 'hint play-notice');
   notice.setAttribute('role', 'status');
+  const failedTiles = new Set();
+  const retry = button('secondary', '報酬画像を読み直す', () => [...failedTiles].forEach(loadTile));
+  retry.hidden = true;
   area.append(card, controls);
   const image = new Image();
   image.src = baseUrl;
   const unitX = canvas.width / columns;
   const unitY = canvas.height / rows;
   const unit = Math.min(unitX, unitY);
+  const rewardLayer = el('canvas');
+  rewardLayer.width = canvas.width;
+  rewardLayer.height = canvas.height;
+  const rewardCtx = rewardLayer.getContext('2d');
+  const tileInfo = regions.map(({ left, top, width: tileWidth, height: tileHeight }, index) => {
+    const right = left + tileWidth;
+    const bottom = top + tileHeight;
+    const scaleX = canvas.width / width;
+    const scaleY = canvas.height / height;
+    const x = Math.round(left * scaleX);
+    const y = Math.round(top * scaleY);
+    return {
+      index, x, y, w: Math.round(right * scaleX) - x, h: Math.round(bottom * scaleY) - y,
+      firstColumn: Math.max(1, Math.floor(left * columns / width)), lastColumn: Math.min(columns - 1, Math.ceil(right * columns / width)),
+      firstRow: Math.max(1, Math.floor(top * rows / height)), lastRow: Math.min(rows - 1, Math.ceil(bottom * rows / height)),
+    };
+  });
+  let rewardMask;
+  let rewardDirty = false;
   const origin = { x: Math.floor(columns / 2), y: rows - 1 };
   let x = origin.x;
   let y = origin.y;
@@ -70,6 +92,57 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
 
   function update() { stats(`${percentage()}%`, `${settings.targetPercent}%`, lives, shielded ? 'あり' : '—'); }
 
+  async function loadTile(tile) {
+    tile.loading = true;
+    failedTiles.delete(tile);
+    retry.hidden = !failedTiles.size;
+    try {
+      const url = await openPart(tile.index);
+      if (signal.aborted || !url) return;
+      const piece = new Image();
+      piece.src = url;
+      await piece.decode();
+      if (signal.aborted) return;
+      tile.image = piece;
+      rewardDirty = true;
+    } catch {
+      if (signal.aborted) return;
+      failedTiles.add(tile);
+      retry.hidden = false;
+    } finally {
+      tile.loading = false;
+    }
+  }
+
+  function tileTouchesClaim(tile) {
+    for (let row = tile.firstRow; row < tile.lastRow; row++) {
+      for (let column = tile.firstColumn; column < tile.lastColumn; column++) {
+        if (claimed[row * columns + column]) return true;
+      }
+    }
+    return false;
+  }
+
+  function revealClaim() {
+    if (!tileInfo.length) return;
+    rewardMask = new Path2D();
+    // The border is playable from the start. The reward only covers captured interior cells.
+    for (let row = 1; row < rows - 1; row++) {
+      const top = Math.round(row * unitY);
+      const bottom = Math.round((row + 1) * unitY);
+      for (let column = 1; column < columns - 1; column++) {
+        if (!claimed[row * columns + column]) continue;
+        const left = Math.round(column * unitX);
+        const right = Math.round((column + 1) * unitX);
+        rewardMask.rect(left, top, right - left, bottom - top);
+      }
+    }
+    rewardDirty = true;
+    for (const tile of tileInfo) {
+      if (!tile.image && !tile.loading && tileTouchesClaim(tile)) void loadTile(tile);
+    }
+  }
+
   function move(dx, dy) {
     const tx = x + dx;
     const ty = y + dy;
@@ -87,7 +160,10 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
         combo = Math.max(combo, ++streak);
         sfx('reveal', streak);
         if (100 * captured >= settings.targetPercent * targetCells) conclude(true);
-        else if ((captured - before) / targetCells >= .1) freeze(settings.captureFreeze ?? 2, '大きく確保・妨害物が一時停止');
+        else {
+          revealClaim();
+          if ((captured - before) / targetCells >= .1) freeze(settings.captureFreeze ?? 2, '大きく確保・妨害物が一時停止');
+        }
       }
       anchor = { x, y };
       return;
@@ -99,7 +175,7 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
     ['←', '左', -1, 0, 'ArrowLeft'], ['↑', '上', 0, -1, 'ArrowUp'], ['↓', '下', 0, 1, 'ArrowDown'], ['→', '右', 1, 0, 'ArrowRight'],
   ].map(([icon, label, dx, dy, key]) => [key, { icon, label, act: () => move(dx, dy), repeat: moveRepeat, keys: [key] }]));
   connectTouch(controls, Object.values(moves), isRunning, signal);
-  controls.append(el('p', 'hint', '矢印かスワイプで移動。未確保のマスに入ると線を引きます。ビームの予告線を避け、飛んでくるバリアーを拾えます。'), notice);
+  controls.append(el('p', 'hint', '矢印かスワイプで移動。線をつなぐと確保した場所が報酬画像に変わります。ビームの予告線を避け、飛んでくるバリアーを拾えます。'), notice, retry);
   update();
 
   const swipeInput = repeatPress(() => swipe?.action?.(), moveRepeat, isRunning, signal);
@@ -282,6 +358,20 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
     ctx.fillStyle = palette.field;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (image.complete && image.naturalWidth) ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    if (rewardDirty) {
+      rewardCtx.clearRect(0, 0, canvas.width, canvas.height);
+      rewardCtx.save();
+      rewardCtx.clip(rewardMask);
+      rewardCtx.fillStyle = palette.field;
+      for (const { image, x, y, w, h } of tileInfo) {
+        if (!image) continue;
+        rewardCtx.fillRect(x, y, w, h);
+        rewardCtx.drawImage(image, x, y, w, h);
+      }
+      rewardCtx.restore();
+      rewardDirty = false;
+    }
+    if (rewardMask) ctx.drawImage(rewardLayer, 0, 0);
     ctx.fillStyle = '#090c1d82';
     for (let index = 0; index < claimed.length; index++) {
       if (!claimed[index]) ctx.fillRect(index % columns * unitX, Math.floor(index / columns) * unitY, unitX + .24, unitY + .24);
