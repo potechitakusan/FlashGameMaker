@@ -4,16 +4,19 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import { isInside, localWorkPath, rawStages, readConfig, root } from './config.mjs';
-import { games, themes, tileColumns, tileRows } from '../src/catalog.js';
+import { games, jigsawColumns, jigsawRows, themes, tileColumns, tileRows } from '../src/catalog.js';
 import { boardDimensions, makeBoard } from '../src/territory-model.js';
+import { writeDownloads } from './download.mjs';
 
 const zipDir = path.join(root, 'node_modules', '@zip.js', 'zip.js');
-const common = ['style.css', 'app.js', 'vault.js', 'catalog.js', 'ui.js', 'sound.js'];
+const common = ['style.css', 'app.js', 'game-ui.js', 'vault.js', 'catalog.js', 'ui.js', 'sound.js', 'round-rules.js'];
 const input = file => sharp(file, { limitInputPixels: 30_000_000 });
+const tileGrid = [tileColumns, tileRows];
+const rewardGrids = { shooter: tileGrid, breaker: tileGrid, jigsaw: [jigsawColumns, jigsawRows] };
 
 // Sizes every stage of one game. A stage with its own base takes its size from that image;
 // a stage without one starts from the previous reward and keeps that stage's size.
-async function normalize(stages, label = '') {
+async function normalize(stages, label = '', [columns, rows] = tileGrid) {
   const warnings = [];
   const result = [];
   for (const [index, stage] of stages.entries()) {
@@ -26,7 +29,7 @@ async function normalize(stages, label = '') {
       const { width, height } = (await source.metadata()).autoOrient;
       const scale = Math.min(1, 1200 / Math.max(width, height));
       if (Math.min(width, height) * scale < 96) throw new Error(`${label}画像は縦横とも96ピクセル以上が必要です。極端に細長い画像は切り抜いてください。`);
-      size = { width: Math.round(width * scale / 6) * 6, height: Math.round(height * scale / 8) * 8 };
+      size = { width: Math.round(width * scale / columns) * columns, height: Math.round(height * scale / rows) * rows };
       reference = { width, height, name: '基本画像' };
       base = await encode(source, size);
     } else {
@@ -58,10 +61,11 @@ async function writePage(directory, { folder, game, title, description, theme, i
   const pageUrl = publicUrl && `${publicUrl}${folder}`;
   const values = {
     game,
-    root: up,
     title: escapeHtml(title),
     description: escapeHtml(description),
     themeColor: themes[theme].color,
+    headAssets: `<link rel="stylesheet" href="${up}style.css">\n  <script defer src="${up}zip.min.js"></script>\n  <script type="module" src="${up}app.js"></script>`,
+    bodyAssets: '',
     // A game whose image should stay behind the consent screen is built without preview images.
     preview: [
       ...(pageUrl ? [`<meta property="og:url" content="${escapeHtml(pageUrl)}">`] : []),
@@ -94,12 +98,13 @@ function partition(game, settings, { width, height }) {
       return { left: 0, top, width, height: Math.floor((row + 1) * height / lines) - top };
     });
   }
-  if (game === 'shooter' || game === 'breaker') {
-    const tileWidth = width / tileColumns;
-    const tileHeight = height / tileRows;
-    return Array.from({ length: tileColumns * tileRows }, (_, index) => ({
-      left: (index % tileColumns) * tileWidth,
-      top: Math.floor(index / tileColumns) * tileHeight,
+  if (rewardGrids[game]) {
+    const [columns, rows] = rewardGrids[game];
+    const tileWidth = width / columns;
+    const tileHeight = height / rows;
+    return Array.from({ length: columns * rows }, (_, index) => ({
+      left: (index % columns) * tileWidth,
+      top: Math.floor(index / columns) * tileHeight,
       width: tileWidth,
       height: tileHeight,
     }));
@@ -109,7 +114,7 @@ function partition(game, settings, { width, height }) {
 
 // `stages` lists every stage of every game as { prefix, reward, regions }. Each whole reward and each of its
 // bands or tiles goes into its own encrypted ZIP, named '<prefix>-full' and '<prefix>-part-<n>'.
-async function writeRewards(directory, stages) {
+async function writeRewards(directory, stages, offline) {
   const seals = [];
   await mkdir(path.join(directory, 'rewards'));
   const archives = stages.flatMap(({ prefix, reward, regions }) => [
@@ -125,6 +130,7 @@ async function writeRewards(directory, stages) {
     await writeFile(path.join(directory, 'rewards', `${id}.zip`), await writer.close());
     seals.push({ id, pieces });
   }
+  const dictionaries = [];
   for (let part = 0; part < 3; part++) {
     const entries = [];
     for (const { id, pieces } of seals) {
@@ -133,8 +139,11 @@ async function writeRewards(directory, stages) {
       values[slot] = pieces[part];
       entries.push([id, values]);
     }
-    await writeFile(path.join(directory, `seal-${part}.js`), `export default ${JSON.stringify(Object.fromEntries(entries))};\n`);
+    const dictionary = Object.fromEntries(entries);
+    dictionaries.push(dictionary);
+    if (!offline) await writeFile(path.join(directory, `seal-${part}.js`), `export default ${JSON.stringify(dictionary)};\n`);
   }
+  return dictionaries;
 }
 
 async function exists(filename) {
@@ -160,9 +169,10 @@ async function distributionId(output) {
   return /^[0-9a-f]{12}$/.test(previous?.id ?? '') ? previous.id : randomBytes(6).toString('hex');
 }
 
-export async function build(filename, { warn = () => {} } = {}) {
+export async function build(filename, { warn = () => {}, offline = false } = {}) {
   const { directory, config, imagePaths, credits, publicUrl, linkPreview } = await readConfig(filename);
-  const output = path.join(directory, 'dist');
+  const outputName = offline ? 'download' : 'dist';
+  const output = path.join(directory, outputName);
   const lockPath = path.join(directory, '.build.lock');
   const lock = await open(lockPath, 'wx').catch(error => {
     if (error.code === 'EEXIST') throw new Error('同じプロジェクトのビルドが進行中です。');
@@ -173,8 +183,8 @@ export async function build(filename, { warn = () => {} } = {}) {
   let completed = false;
   try {
     const current = await exists(output);
-    if (current && (!current.isDirectory() || current.isSymbolicLink())) throw new Error('dist が通常のフォルダではありません。');
-    const id = await distributionId(output);
+    if (current && (!current.isDirectory() || current.isSymbolicLink())) throw new Error(`${outputName} が通常のフォルダではありません。`);
+    const id = offline ? createHash('sha256').update(directory).digest('hex').slice(0, 12) : await distributionId(output);
     // Consent is remembered per consent text, so a changed text is asked again.
     const consentKey = createHash('sha256').update(config.consent.text).digest('hex').slice(0, 12);
     staging = await mkdtemp(path.join(directory, '.dist-'));
@@ -185,7 +195,7 @@ export async function build(filename, { warn = () => {} } = {}) {
     const manifestGames = [];
     for (const [index, game] of config.games.entries()) {
       const label = config.menu ? `${game.id}: ` : '';
-      const images = await normalize(imagePaths[index], label);
+      const images = await normalize(imagePaths[index], label, rewardGrids[game.game]);
       images.warnings.forEach(warn);
       const stages = game.stages.map(({ settings }, number) => {
         const image = images.stages[number];
@@ -194,15 +204,15 @@ export async function build(filename, { warn = () => {} } = {}) {
         const prefix = `${game.id}-s${number + 1}`;
         sealed.push({ prefix, reward: image.reward, regions });
         const base = image.base && `images/${prefix}.webp`;
-        if (base) files.push(writeFile(path.join(staging, base), image.base));
+        if (base) files.push(() => writeFile(path.join(staging, base), image.base));
         return { width: image.width, height: image.height, ...(base && { base }), regions, settings };
       });
       const first = images.stages[0].base;
       files.push(
-        sharp(first).resize({ width: 48 }).blur(2.5).webp({ quality: 70 }).toFile(path.join(staging, 'images', `${game.id}-ambient.webp`)),
-        sharp(first).resize({ width: 192, height: 192, fit: 'cover', position: sharp.strategy.attention }).webp({ quality: 80 })
-          .toFile(path.join(staging, 'images', `${game.id}-thumb.webp`)),
+        () => sharp(first).resize({ width: 48 }).blur(2.5).webp({ quality: 70 }).toFile(path.join(staging, 'images', `${game.id}-ambient.webp`)),
       );
+      if (!offline) files.push(() => sharp(first).resize({ width: 192, height: 192, fit: 'cover', position: sharp.strategy.attention })
+        .webp({ quality: 80 }).toFile(path.join(staging, 'images', `${game.id}-thumb.webp`)));
       pages.push({
         folder: config.menu ? `${game.id}/` : '', game: game.id, title: game.title, image: first,
         description: `${games[game.game].rules}クリアするとイラストが変わります。`,
@@ -215,34 +225,40 @@ export async function build(filename, { warn = () => {} } = {}) {
         description: `${config.games.map(game => game.title).join('、')}を遊べます。クリアするとイラストが変わります。`,
       });
     }
-    await writeRewards(staging, sealed);
+    const dictionaries = await writeRewards(staging, sealed, offline);
+    const manifest = { ...config, id, consentKey, games: manifestGames };
     const kinds = [...new Set(config.games.map(game => game.game))];
-    await Promise.all([
-      ...files,
+    const assetWrites = files.map(write => write());
+    const results = await Promise.allSettled(offline ? assetWrites : [
+      ...assetWrites,
       ...pages.map(page => writePage(staging, { ...page, theme: config.theme, publicUrl, linkPreview })),
-      ...[...common, ...kinds.map(kind => `${kind}.js`), ...(kinds.includes('territory') ? ['territory-model.js'] : [])].map(file =>
+      ...[...common, ...kinds.map(kind => `${kind}.js`), ...(kinds.includes('territory') ? ['territory-model.js'] : []),
+        ...(kinds.includes('shooter') ? ['shooter-patterns.js'] : [])].map(file =>
         copyFile(path.join(root, 'src', file), path.join(staging, file))),
       copyFile(path.join(root, 'LICENSE'), path.join(staging, 'LICENSE')),
       copyFile(path.join(zipDir, 'LICENSE'), path.join(staging, 'zip.js-LICENSE')),
       copyFile(path.join(zipDir, 'dist', 'zip.min.js'), path.join(staging, 'zip.min.js')),
-      writeFile(path.join(staging, 'game.json'), JSON.stringify({ ...config, id, consentKey, games: manifestGames }, null, 2)),
+      writeFile(path.join(staging, 'game.json'), JSON.stringify(manifest, null, 2)),
     ]);
-    const packs = [...new Set(config.games.filter(game => game.game === 'shooter').map(game => game.enemyPack))];
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+    const packs = [...new Set(config.games.filter(game => games[game.game].usesEnemyPack).map(game => game.enemyPack))];
     for (const pack of packs) {
       await mkdir(path.join(staging, 'enemies', pack), { recursive: true });
       await Promise.all(['scout', 'heavy', 'mid', 'boss'].map(role => copyFile(
         path.join(root, 'assets', 'enemies', pack, `${role}.webp`), path.join(staging, 'enemies', pack, `${role}.webp`),
       )));
     }
-    if (packs.length) await copyFile(path.join(root, 'assets', 'NOTICE.md'), path.join(staging, 'ASSETS.md'));
-    if (credits) await writeFile(path.join(staging, 'CREDITS.txt'), `${credits}\n`);
+    if (!offline && packs.length) await copyFile(path.join(root, 'assets', 'NOTICE.md'), path.join(staging, 'ASSETS.md'));
+    if (!offline && credits) await writeFile(path.join(staging, 'CREDITS.txt'), `${credits}\n`);
+    const finished = offline ? await writeDownloads(staging, manifest, dictionaries, credits) : staging;
     // The previous build stays beside the new files until the new directory is in place.
     if (current) {
       const previous = `${staging}-old`;
       await move(output, previous);
       backup = previous;
     }
-    await move(staging, output);
+    await move(finished, output);
     completed = true;
     return output;
   } finally {
@@ -250,7 +266,7 @@ export async function build(filename, { warn = () => {} } = {}) {
       if (backup && !completed) await move(backup, output);
       for (const generated of [staging, completed ? backup : null]) {
         if (generated && isInside(directory, generated) && path.dirname(generated) === directory) {
-          await rm(generated, { force: true, recursive: true });
+          await rm(generated, { force: true, recursive: true, maxRetries: 4 });
         }
       }
     } finally {

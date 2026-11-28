@@ -25,6 +25,31 @@ export function boardDimensions(imageWidth, imageHeight) {
   return { columns: 30, rows: Math.max(12, Math.min(34, Math.round(30 * imageHeight / imageWidth))) };
 }
 
+export function aimBeam({ x, y }, target, columns, rows) {
+  const dx = target.x - x;
+  const dy = target.y - y;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return { x, y, endX: dx < 0 ? 0 : columns, endY: y, arrow: dx < 0 ? '←' : '→', horizontal: true };
+  }
+  return { x, y, endX: x, endY: dy < 0 ? 0 : rows, arrow: dy < 0 ? '↑' : '↓', horizontal: false };
+}
+
+export function beamTouches(beam, x, y, reach = 1) {
+  const { x: startX, y: startY, endX, endY, horizontal } = beam;
+  if (Math.abs(horizontal ? y - startY : x - startX) > .55) return false;
+  const start = horizontal ? startX : startY;
+  const end = start + ((horizontal ? endX : endY) - start) * reach;
+  const position = horizontal ? x : y;
+  return position >= Math.min(start, end) && position <= Math.max(start, end);
+}
+
+export function launchBarrier({ endX: x, endY: y }, target) {
+  const dx = target.x - x;
+  const dy = target.y - y;
+  const pace = 5 / (Math.hypot(dx, dy) || 1);
+  return { x, y, dx: dx * pace, dy: dy * pace };
+}
+
 export function closeTrail(board, trail, hazards) {
   const { width, height, claimed } = board;
   for (const index of trail) claimed[index] = 1;

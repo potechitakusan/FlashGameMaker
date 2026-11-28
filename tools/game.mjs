@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { autoMask, build, maskPreview } from './build.mjs';
-import { localWorkPath, maxStages, root, work } from './config.mjs';
+import { localWorkPath, maxGames, maxStages, root, work } from './config.mjs';
 import { adoptEnv, loadEnv } from './env.mjs';
 import { generate } from './providers.mjs';
 import { serve } from './serve.mjs';
@@ -13,7 +13,7 @@ const help = `FlashGameMaker
   npm run game -- env
   npm run game -- init <id> <game> <基本画像> <報酬画像> [2段階目以降の報酬画像...]
   npm run game -- automask work/<id>/game.json [背景を透過した切り抜き画像] [--game <ゲームのid>] [--stage <番号>]
-  npm run game -- build work/<id>/game.json
+  npm run game -- build work/<id>/game.json [--offline]
   npm run game -- mask work/<id>/game.json [--game <ゲームのid>] [--stage <番号>]
   npm run game -- serve work/<id>/dist [port] [host]
   npm run game -- generate <novelai|pixai> work/<id>/image.json work/<id>/image.webp
@@ -98,15 +98,15 @@ try {
       console.log('Sample.env.txt は空の状態に戻しました。');
       break;
     case 'catalog':
-      console.log(JSON.stringify({ games, themes, enemyPacks }, null, 2));
+      console.log(JSON.stringify({ games, themes, enemyPacks, limits: { maxGames, maxStages } }, null, 2));
       break;
     case 'init':
       if (args.length < 4 || args.length > 3 + maxStages) throw new Error(help);
       console.log(await init(...args));
       break;
     case 'build':
-      if (args.length !== 1) throw new Error(help);
-      console.log(await build(args[0], { warn: message => console.error(`注意: ${message}`) }));
+      if (args.length !== 1 && !(args.length === 2 && args[1] === '--offline')) throw new Error(help);
+      console.log(await build(args[0], { offline: args[1] === '--offline', warn: message => console.error(`注意: ${message}`) }));
       break;
     case 'automask': {
       const { target, rest } = maskTarget(args);

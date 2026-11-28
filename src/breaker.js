@@ -5,6 +5,8 @@ import { boardCard, el, heldKeys, loop, statRow } from './ui.js';
 const width = 360;
 const margin = 132;
 const radius = 6;
+const refillDelay = 3;
+const specialMarks = { burst: '✦', split: 'Ⅱ', wide: '↔' };
 const limit = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
 
 export function breakGoal(targetPercent) { return Math.max(1, Math.ceil(tileCount * targetPercent / 100)); }
@@ -20,7 +22,7 @@ export function bounce(ball, left, top, right, bottom) {
   return { vx: ball.vx, vy: (dy ? Math.sign(dy) : -Math.sign(ball.vy)) * Math.abs(ball.vy) };
 }
 
-export function mount({ config, area, status, signal, palette, isRunning, baseUrl, openPart, finish }) {
+export function mount({ config, area, status, signal, palette, isRunning, baseUrl, openPart, finish, level = 0 }) {
   const { settings } = config;
   const picture = Math.round(width * config.height / config.width);
   const height = picture + margin;
@@ -28,35 +30,73 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
   const { card, canvas, ctx } = boardCard('breaker-board', width * density, height * density, 'イラストブロック崩しの盤面', 'BRICK FIELD', 'なぞって移動');
   ctx.scale(density, density);
   const controls = el('div', 'play-controls');
-  controls.append(el('p', 'hint', '盤面をなぞってバーを動かし、指を離すとボールを発射'));
+  const notice = el('p', 'hint play-notice');
+  notice.setAttribute('role', 'status');
+  controls.append(el('p', 'hint', '盤面をなぞってバーを動かし、指を離すとボールを発射'), notice);
   area.append(card, controls);
-  const stats = statRow(status, ['報酬の表示', '目標', 'ボール']);
+  const stats = statRow(status, ['破壊率', '目標', '残り回数']);
   const base = new Image();
   base.src = baseUrl;
   const cellWidth = width / tileColumns;
   const cellHeight = picture / tileRows;
   const goal = breakGoal(settings.targetPercent);
   const bricks = Array.from({ length: tileCount }, (_, index) => Math.floor(index / tileColumns) < settings.toughRows ? 2 : 1);
+  const specials = new Map([[37 + level % 3, 'burst'], [29 + level % 4, 'split'], [42 + level % 4, 'wide']]);
+  if (level > 0) specials.set(19 + level % 3, 'burst');
+  const highlights = new Set(settings.highlightTiles);
   const tiles = [];
   const particles = [];
   const paddle = { x: width / 2, target: width / 2, y: height - 30, width: settings.paddleWidth };
-  const ball = { x: 0, y: 0, vx: 0, vy: 0, stuck: true };
+  const restingBall = () => ({ x: paddle.x, y: paddle.y - radius, vx: 0, vy: 0, stuck: true, strong: false });
+  const balls = Array.from({ length: settings.twoBalls ? 2 : 1 }, restingBall);
+  const refills = [];
   const held = heldKeys(signal);
   let lives = settings.lives;
   let broken = 0;
   let elapsed = 0;
   let cursor;
+  let wideUntil = 0;
+  let rescueUntil = 0;
+  let rescueUsed = false;
+  let fever = false;
+  let ended = false;
+  let noticeEnd = 0;
+  let streak = 0;
+  let combo = 0;
+  let lastBreak = -5;
 
-  const speed = () => settings.ballSpeed * (1 + .3 * broken / tileCount);
+  const speed = () => settings.ballSpeed * (1 + .3 * broken / tileCount) * (elapsed < rescueUntil ? .78 : 1);
   const percent = () => Math.floor(100 * broken / tileCount);
   function update() { stats(`${percent()}%`, `${settings.targetPercent}%`, lives); }
 
-  function launch() {
-    if (!ball.stuck || !isRunning()) return;
-    const angle = (Math.random() - .5) * .7;
+  function announce(message) {
+    notice.textContent = message;
+    noticeEnd = elapsed + 2.4;
+  }
+
+  function conclude(won) {
+    if (ended) return;
+    ended = true;
+    finish(won, won ? `ブロックの ${percent()}% を壊し、絵を完成させました。` : `ブロックの ${percent()}% を壊しました。`,
+      { progress: percent(), misses: settings.lives - lives, combo });
+  }
+
+  function fireBall(ball, angle) {
+    const pace = speed();
     ball.stuck = false;
-    ball.vx = Math.sin(angle) * speed();
-    ball.vy = -Math.cos(angle) * speed();
+    ball.vx = Math.sin(angle) * pace;
+    ball.vy = -Math.cos(angle) * pace;
+  }
+
+  function launch() {
+    const resting = balls.filter(ball => ball.stuck);
+    if (!resting.length || !isRunning() || ended) return;
+    if (rescueUntil === Infinity) rescueUntil = elapsed + 3;
+    const center = (Math.random() - .5) * .55;
+    resting.forEach((ball, index) => {
+      const angle = center + (index - (resting.length - 1) / 2) * .6;
+      fireBall(ball, angle);
+    });
     sfx('turn');
   }
 
@@ -75,23 +115,40 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
     }
   }
 
-  function strike(index) {
+  function strike(index, ball, strong = false) {
+    if (!bricks[index]) return;
     const x = (index % tileColumns + .5) * cellWidth;
     const y = (Math.floor(index / tileColumns) + .5) * cellHeight;
-    if (--bricks[index]) { sfx('hit'); return; }
+    bricks[index] = Math.max(0, bricks[index] - (strong ? 2 : 1));
+    if (bricks[index]) { sfx('hit'); return; }
     broken++;
     for (let i = 0; i < 10; i++) {
       const angle = Math.random() * Math.PI * 2;
       const pace = 40 + Math.random() * 110;
       particles.push({ x, y, vx: Math.cos(angle) * pace, vy: Math.sin(angle) * pace, ttl: .35 + Math.random() * .25 });
     }
-    sfx('reveal');
-    void reveal(index);
-    update();
-    if (broken >= goal) finish(true, `ブロックの ${percent()}% を壊し、絵を完成させました。`);
+    streak = elapsed - lastBreak <= 3 ? streak + 1 : 1;
+    lastBreak = elapsed;
+    combo = Math.max(combo, streak);
+    sfx('reveal', streak);
+    if (!highlights.has(index)) void reveal(index);
+    const kind = specials.get(index);
+    if (kind === 'split' && balls.length + refills.length < 3) {
+      const vx = ball.vx > 0 ? -Math.max(78, ball.vx) : Math.max(78, -ball.vx);
+      balls.push({ ...ball, vx, vy: Math.max(90, Math.abs(ball.vy)), strong: false });
+      announce('ボールが分裂');
+    } else if (kind === 'wide') {
+      wideUntil = elapsed + 8;
+      announce('バーが拡大');
+    } else if (kind === 'burst') {
+      const column = index % tileColumns;
+      const neighbors = [index - tileColumns, index + tileColumns, ...(column ? [index - 1] : []), ...(column < tileColumns - 1 ? [index + 1] : [])];
+      announce('爆弾・周囲のブロックを破壊');
+      for (const neighbor of neighbors) strike(neighbor, ball, true);
+    }
   }
 
-  function advance(dt) {
+  function advance(ball, dt) {
     ball.x += ball.vx * dt;
     ball.y += ball.vy * dt;
     if (ball.x < radius) { ball.x = radius; ball.vx = Math.abs(ball.vx); }
@@ -100,19 +157,34 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
     const reach = paddle.width / 2 + radius;
     if (ball.vy > 0 && ball.y + radius >= paddle.y && ball.y - radius <= paddle.y + 12 && Math.abs(ball.x - paddle.x) <= reach) {
       // Where the ball lands on the bar sets its angle, up to 60 degrees from straight up.
-      const angle = limit((ball.x - paddle.x) / reach, -1, 1) * 1.05;
-      ball.vx = Math.sin(angle) * speed();
-      ball.vy = -Math.cos(angle) * speed();
+      const relative = limit((ball.x - paddle.x) / reach, -1, 1);
+      const angle = relative * 1.05;
+      ball.strong = Math.abs(relative) >= .68;
+      const pace = speed() * (ball.strong ? 1.22 : 1);
+      ball.vx = Math.sin(angle) * pace;
+      ball.vy = -Math.cos(angle) * pace;
       ball.y = paddle.y - radius;
-      sfx('bounce');
+      sfx('bounce', ball.strong ? 4 : 1);
       return;
     }
     if (ball.y - radius > height) {
+      balls.splice(balls.indexOf(ball), 1);
+      if (balls.length) {
+        refills.push(elapsed + refillDelay);
+        return;
+      }
+      refills.length = 0;
       lives--;
-      ball.stuck = true;
+      streak = 0;
       sfx('hurt');
       update();
-      if (!lives) finish(false, `ブロックの ${percent()}% を壊しました。`);
+      if (!lives) { conclude(false); return; }
+      if (lives === 1 && !rescueUsed) {
+        rescueUsed = true;
+        rescueUntil = Infinity;
+        announce('緊急援護・次の発射から3秒ゆっくり');
+      }
+      balls.push(restingBall());
       return;
     }
     if (ball.y - radius >= picture) return;
@@ -124,19 +196,36 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
         if (!bricks[index]) continue;
         const result = bounce(ball, column * cellWidth, row * cellHeight, (column + 1) * cellWidth, (row + 1) * cellHeight);
         if (!result) continue;
-        ball.vx = result.vx;
-        ball.vy = result.vy;
-        strike(index);
+        if (!fever) {
+          if (ball.vx !== result.vx) ball.x = result.vx < 0 ? column * cellWidth - radius : (column + 1) * cellWidth + radius;
+          else ball.y = result.vy < 0 ? row * cellHeight - radius : (row + 1) * cellHeight + radius;
+          Object.assign(ball, result);
+        }
+        strike(index, ball, fever || ball.strong);
+        ball.strong = false;
+        if (broken >= goal) conclude(true);
+        else if (!fever && broken >= Math.ceil(goal * .8)) {
+          fever = true;
+          announce('フィーバー・ボールが貫通');
+          sfx('good');
+        }
+        update();
         return;
       }
     }
   }
 
   function step(dt) {
+    if (ended) return;
     elapsed += dt;
+    if (elapsed >= rescueUntil && elapsed - dt < rescueUntil) {
+      for (const ball of balls) { ball.vx /= .78; ball.vy /= .78; }
+    }
+    if (notice.textContent && elapsed >= noticeEnd) notice.textContent = '';
     const steer = (held.has('ArrowRight') ? 1 : 0) - (held.has('ArrowLeft') ? 1 : 0);
     if (steer) paddle.target = paddle.x + steer * 80;
     if (held.has(' ')) launch();
+    paddle.width = Math.min(196, settings.paddleWidth + (elapsed < wideUntil || elapsed < rescueUntil ? 32 : 0));
     const edge = paddle.width / 2;
     paddle.target = limit(paddle.target, edge, width - edge);
     paddle.x += limit(paddle.target - paddle.x, -1100 * dt, 1100 * dt);
@@ -148,14 +237,23 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
       part.ttl -= dt;
       if (part.ttl <= 0) particles.splice(i, 1);
     }
-    if (ball.stuck) {
-      ball.x = paddle.x;
-      ball.y = paddle.y - radius;
-      return;
-    }
     // Short sub-steps keep a fast ball from passing through a block or the bar.
-    const pieces = Math.ceil(speed() * dt / 3);
-    for (let i = 0; i < pieces && !ball.stuck && !signal.aborted; i++) advance(dt / pieces);
+    for (const [index, ball] of [...balls].entries()) {
+      if (ball.stuck) {
+        ball.x = paddle.x + (index - (balls.length - 1) / 2) * 17;
+        ball.y = paddle.y - radius;
+        continue;
+      }
+      const pieces = Math.ceil(Math.hypot(ball.vx, ball.vy) * dt / 3);
+      for (let i = 0; i < pieces && !ended && balls.includes(ball); i++) advance(ball, dt / pieces);
+    }
+    while (!ended && refills[0] <= elapsed) {
+      refills.shift();
+      const ball = restingBall();
+      fireBall(ball, (Math.random() - .5) * .55);
+      balls.push(ball);
+      sfx('turn');
+    }
   }
 
   function draw() {
@@ -212,6 +310,13 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
+      const special = specials.get(index);
+      if (special) {
+        ctx.textAlign = 'center';
+        ctx.font = '800 17px system-ui';
+        ctx.fillStyle = palette['field-text'];
+        ctx.fillText(specialMarks[special], x + w / 2, y + h / 2 + 6);
+      }
     });
     ctx.strokeStyle = palette.grid;
     ctx.globalAlpha = .5;
@@ -234,17 +339,24 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
     ctx.beginPath();
     ctx.roundRect(paddle.x - paddle.width / 2, paddle.y, paddle.width, 11, 5.5);
     ctx.fill();
-    ctx.fillStyle = palette['field-text'];
-    ctx.beginPath();
-    ctx.arc(ball.x, ball.y, radius, 0, Math.PI * 2);
-    ctx.fill();
+    for (const ball of balls) {
+      ctx.fillStyle = fever || ball.strong ? palette.signal : palette['field-text'];
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.shadowBlur = 0;
-    if (ball.stuck) {
+    if (balls.some(ball => ball.stuck)) {
       ctx.font = '700 11px ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.globalAlpha = .6 + .4 * Math.sin(elapsed * 5);
       ctx.fillText('TAP TO LAUNCH', width / 2, paddle.y - 26);
       ctx.globalAlpha = 1;
+    } else if (refills.length) {
+      ctx.font = '700 12px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = palette['field-text'];
+      ctx.fillText(`ボール補充まで ${Math.ceil(refills[0] - elapsed)} 秒`, width / 2, paddle.y + 24);
     }
   }
 

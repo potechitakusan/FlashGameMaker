@@ -11,6 +11,7 @@
 | 編隊シューティング | [<img src="captures/shooter-tide.webp" width="170" alt="編隊シューティング・潮風">](captures/shooter-tide.webp) | [<img src="captures/shooter-paper.webp" width="170" alt="編隊シューティング・紙灯り">](captures/shooter-paper.webp) | [<img src="captures/shooter-ribbon.webp" width="170" alt="編隊シューティング・黒薔薇リボン">](captures/shooter-ribbon.webp) |
 | イラストブロック崩し | [<img src="captures/breaker-tide.webp" width="170" alt="イラストブロック崩し・潮風">](captures/breaker-tide.webp) | [<img src="captures/breaker-paper.webp" width="170" alt="イラストブロック崩し・紙灯り">](captures/breaker-paper.webp) | [<img src="captures/breaker-ribbon.webp" width="170" alt="イラストブロック崩し・黒薔薇リボン">](captures/breaker-ribbon.webp) |
 | 選択式クイズ | [<img src="captures/quiz-tide.webp" width="170" alt="選択式クイズ・潮風">](captures/quiz-tide.webp) | [<img src="captures/quiz-paper.webp" width="170" alt="選択式クイズ・紙灯り">](captures/quiz-paper.webp) | [<img src="captures/quiz-ribbon.webp" width="170" alt="選択式クイズ・黒薔薇リボン">](captures/quiz-ribbon.webp) |
+| スピードジグソー | [<img src="captures/jigsaw-tide.webp" width="170" alt="スピードジグソー・潮風">](captures/jigsaw-tide.webp) | [<img src="captures/jigsaw-paper.webp" width="170" alt="スピードジグソー・紙灯り">](captures/jigsaw-paper.webp) | [<img src="captures/jigsaw-ribbon.webp" width="170" alt="スピードジグソー・黒薔薇リボン・残り2秒のヒント">](captures/jigsaw-ribbon.webp) |
 
 ## 開始画面と結果画面
 
@@ -26,7 +27,7 @@
 
 ## 敵セット
 
-編隊シューティングの敵は、表情と手足のある宇宙ロボです。通常敵、装甲敵、中ボス、大ボスの順に並べています。クリックするとゲームに使う素材を拡大できます。
+編隊シューティングとイラスト陣取りには、表情と手足のある宇宙ロボが登場します。イラスト陣取りでは、大ボスの画像をビームを撃つロボに使います。クリックすると素材を拡大できます。
 
 | 敵セット | 通常敵 | 装甲敵 | 中ボス | 大ボス |
 | --- | --- | --- | --- | --- |

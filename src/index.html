@@ -11,13 +11,12 @@
   <meta property="og:title" content="{{title}}">
   <meta property="og:description" content="{{description}}">
   {{preview}}
-  <link rel="stylesheet" href="{{root}}style.css">
-  <script defer src="{{root}}zip.min.js"></script>
-  <script type="module" src="{{root}}app.js"></script>
+  {{headAssets}}
 </head>
 <body>
   <main id="app" class="shell" aria-busy="true">
     <p class="boot" role="status">ゲームを準備しています…</p>
   </main>
+  {{bodyAssets}}
 </body>
 </html>

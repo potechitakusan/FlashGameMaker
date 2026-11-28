@@ -41,30 +41,43 @@ export function boardCard(className, width, height, label, left, right) {
   return { card, canvas, ctx: canvas.getContext('2d') };
 }
 
+export function repeatPress(act, repeat, isRunning, signal) {
+  let delay;
+  let interval;
+  const release = () => {
+    clearTimeout(delay);
+    clearInterval(interval);
+  };
+  const fire = () => { if (isRunning()) act(); };
+  const press = () => {
+    release();
+    if (!isRunning()) return;
+    if (repeat) delay = setTimeout(() => { interval = setInterval(fire, repeat); }, 180);
+    fire();
+  };
+  signal.addEventListener('abort', release, { once: true });
+  return { fire, press, release };
+}
+
 export function connectTouch(parent, actions, isRunning, signal) {
   const row = el('div', 'control-row');
   const buttons = actions.map(({ icon, label, act, repeat, keys }) => {
     const element = button('touch');
     element.append(el('b', '', icon), el('small', '', label));
     element.setAttribute('aria-label', label);
-    const fire = () => { if (isRunning()) act(); };
-    let delay;
-    let interval;
+    const input = repeatPress(act, repeat, isRunning, signal);
     const release = () => {
-      clearTimeout(delay);
-      clearInterval(interval);
+      input.release();
       element.classList.remove('held');
     };
     element.addEventListener('pointerdown', event => {
       if (!isRunning() || event.button !== 0) return;
-      release();
       element.setPointerCapture(event.pointerId);
       element.classList.add('held');
-      fire();
-      if (repeat) delay = setTimeout(() => { interval = setInterval(fire, repeat); }, 180);
+      input.press();
     }, { signal });
     for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) element.addEventListener(event, release, { signal });
-    element.addEventListener('click', event => { if (!event.detail) fire(); }, { signal });
+    element.addEventListener('click', event => { if (!event.detail) input.fire(); }, { signal });
     document.addEventListener('visibilitychange', release, { signal });
     signal.addEventListener('abort', release, { once: true });
     if (keys) document.addEventListener('keydown', event => {
@@ -72,7 +85,7 @@ export function connectTouch(parent, actions, isRunning, signal) {
       event.preventDefault();
       // A focused touch button would also receive the Space key as a click.
       if (document.activeElement?.classList.contains('touch')) document.activeElement.blur();
-      if (!event.repeat || repeat) fire();
+      if (!event.repeat || repeat) input.fire();
     }, { signal });
     row.append(element);
     return element;

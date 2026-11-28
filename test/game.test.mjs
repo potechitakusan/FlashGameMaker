@@ -8,16 +8,45 @@ import { autoMask, build, maskPreview } from '../tools/build.mjs';
 import { readConfig, work } from '../tools/config.mjs';
 import { adoptEnv, filledSample, loadEnv } from '../tools/env.mjs';
 import { generate } from '../tools/providers.mjs';
-import { clearLines } from '../src/blocks.js';
+import { clearLines, softLanding } from '../src/blocks.js';
 import { bounce, breakGoal } from '../src/breaker.js';
+import { dealJigsaw } from '../src/jigsaw.js';
 import { pickQuestions, quizWon } from '../src/quiz.js';
 import { tileCap } from '../src/shooter.js';
-import { closeTrail, makeBoard } from '../src/territory-model.js';
+import { bossPattern, formations, makeEnemy, placeEnemy, shieldClosed } from '../src/shooter-patterns.js';
+import { earnedStars, roundSettings } from '../src/round-rules.js';
+import { aimBeam, beamTouches, closeTrail, launchBarrier, makeBoard } from '../src/territory-model.js';
 
 test('lines cleared in the same move are counted together', () => {
   const result = clearLines([[0, 0, 0], [1, 0, 2], [1, 1, 2], [2, 3, 1]], 3);
   assert.equal(result.lines, 2);
   assert.deepEqual(result.rows, [[0, 0, 0], [0, 0, 0], [0, 0, 0], [1, 0, 2]]);
+});
+
+test('soft blocks fill the landing row first and use the row above for the remaining cells', () => {
+  const board = [
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 1, 0, 1, 1, 1, 0, 0],
+    [1, 1, 0, 1, 1, 1, 0, 0],
+    [0, 0, 0, 0, 1, 1, 0, 0],
+  ];
+  const positions = softLanding(board, 2, 5, -1);
+  assert.deepEqual(positions, [[2, 5], [1, 5], [0, 5], [3, 5], [2, 4]]);
+  for (const [x, y] of positions) board[y][x] = -1;
+  assert.deepEqual(board.slice(-3), [
+    [1, 1, 0, 1, 1, 1, 0, 0], [1, 1, -1, 1, 1, 1, 0, 0], [-1, -1, -1, -1, 1, 1, 0, 0],
+  ]);
+});
+
+test('soft blocks obey the selected side and only spread over supported cells', () => {
+  const floor = Array.from({ length: 7 }, () => Array(8).fill(0));
+  assert.deepEqual(softLanding(floor, 3, 6, -1).map(([x]) => x), [3, 2, 1, 0, 4]);
+  assert.deepEqual(softLanding(floor, 3, 6, 1).map(([x]) => x), [3, 4, 5, 6, 7]);
+  floor[6] = [1, 1, 0, 1, 1, 0, 1, 1];
+  assert.deepEqual(softLanding(floor, 3, 5, 1), [[3, 5], [4, 5], [3, 4], [4, 4], [3, 3]]);
+  assert.equal(clearLines([[1, 1, -2, 1]], 4).lines, 1);
 });
 
 test('territory only counts captured target cells and keeps each hazard reachable', () => {
@@ -30,8 +59,46 @@ test('territory only counts captured target cells and keeps each hazard reachabl
   assert.equal(board.claimed[3 * 8 + 5], 0);
 });
 
+test('territory beams extend along one axis and drop a barrier from the end of the beam', () => {
+  const enemy = { x: 4, y: 3 };
+  assert.deepEqual([[1, 2], [9, 5], [3, 0], [7, 8]].map(([x, y]) => {
+    const { endX, endY } = aimBeam(enemy, { x, y }, 10, 12);
+    return [endX, endY];
+  }), [[0, 3], [10, 3], [4, 0], [4, 12]]);
+  const beam = aimBeam(enemy, { x: 9, y: 2 }, 10, 12);
+  assert.ok(beamTouches(beam, 8.5, 3.5));
+  assert.ok(!beamTouches(beam, 8.5, 4.5));
+  assert.ok(!beamTouches(beam, 8.5, 3.5, .5));
+  assert.ok(!beamTouches(beam, 3.5, 3.5));
+  assert.deepEqual(launchBarrier(beam, { x: 6, y: 6 }), { x: 10, y: 3, dx: -4, dy: 3 });
+});
+
 test('shooter stops revealing at 50% until the final boss phase', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5].map(tileCap), [24, 24, 24, 24, 24, 47]);
+});
+
+test('shooter formations, enemy roles and boss attack thresholds differ', () => {
+  assert.equal(new Set(formations.map(formation => formation.name)).size, 4);
+  const diver = makeEnemy('diver', { index: 1 });
+  const scout = makeEnemy('scout', { index: 1 });
+  assert.ok(placeEnemy(diver, 2.8).y > placeEnemy(scout, 2.8).y + 55);
+  assert.notDeepEqual(placeEnemy(scout, 2), placeEnemy({ ...scout, formation: 2 }, 2));
+  assert.equal(shieldClosed(makeEnemy('shield', { index: 0 }), .8), true);
+  assert.equal(shieldClosed(makeEnemy('shield', { index: 0 }), 1.7), false);
+  assert.deepEqual([42, 28, 14].map(hp => bossPattern(hp, 42)), ['spread', 'wave', 'laser']);
+});
+
+test('round modifiers leave first-stage defaults and configured opt-outs intact', () => {
+  const settings = { bulletSpeed: 100 };
+  assert.deepEqual(roundSettings('shooter', 0, settings), { settings, rule: null });
+  const { rule, settings: varied } = roundSettings('shooter', 1, settings, () => 0);
+  assert.match(rule, /連射/);
+  assert.equal(varied.bulletSpeed, 78);
+  assert.equal(settings.bulletSpeed, 100);
+  assert.equal(roundSettings('shooter', 1, { ...settings, randomRule: false }).rule, null);
+  assert.equal(earnedStars(true, { misses: 0, seconds: 200, combo: 3 }), 3);
+  assert.equal(earnedStars(true, { misses: 1, seconds: 200, combo: 1 }), 1);
+  assert.equal(earnedStars(false, { misses: 0, seconds: 1, combo: 3 }), 0);
 });
 
 test('quiz applies the strict percentage and the inclusive minimum independently', () => {
@@ -39,7 +106,44 @@ test('quiz applies the strict percentage and the inclusive minimum independently
   assert.equal(quizWon(4, { questions: Array(5), rate: 60 }), true);
   assert.equal(quizWon(3, { questions: Array(5), minimumCorrect: 3 }), true);
   assert.equal(quizWon(2, { questions: Array(9), count: 3, rate: 60 }), true);
-  assert.deepEqual([0, 1, 2].map(level => pickQuestions({ questions: ['a', 'b', 'c', 'd', 'e'], count: 2 }, level)), [['a', 'b'], ['c', 'd'], ['e', 'a']]);
+});
+
+test('quiz draws unique questions and reorders choices without changing their correct answer', () => {
+  const questions = Array.from({ length: 20 }, (_, index) => ({
+    text: `問題${index}`,
+    choices: ['A', 'B', 'C', 'D'].slice(0, 2 + index % 3),
+    answer: 1,
+    imageRegion: [.2, .3, .4, .5],
+  }));
+  const original = structuredClone(questions);
+  const settings = { questions, count: 4 };
+  assert.deepEqual(pickQuestions(settings, () => .99), questions.slice(0, 4));
+  const draw = pickQuestions(settings, () => 0);
+  assert.deepEqual(draw.map(question => question.text), questions.slice(1, 5).map(question => question.text));
+  for (const [index, question] of draw.entries()) {
+    const source = questions[index + 1];
+    assert.notDeepEqual(question.choices, source.choices);
+    assert.deepEqual([...question.choices].sort(), source.choices);
+    assert.equal(question.choices[question.answer], source.choices[source.answer]);
+    assert.deepEqual(question.imageRegion, source.imageRegion);
+  }
+  assert.deepEqual(questions, original);
+});
+
+test('jigsaw rerolls the target and choice set while preserving one answer and two removable decoys', () => {
+  const random = () => 0;
+  const first = dealJigsaw([0, 1], undefined, random);
+  const reroll = dealJigsaw([0, 1], first, random);
+  const last = dealJigsaw([1], reroll, random);
+  assert.deepEqual([first.target, reroll.target, last.target], [0, 1, 1]);
+  for (const [index, turn] of [first, reroll, last].entries()) {
+    assert.equal(new Set(turn.choices).size, 4);
+    assert.equal(turn.choices.filter(choice => choice === turn.target).length, 1);
+    assert.equal(new Set(turn.removed).size, 2);
+    assert.ok(turn.removed.every(choice => choice !== turn.target && turn.choices.includes(choice)));
+    if (index) assert.ok(turn.choices.some(choice => ![first, reroll][index - 1].choices.includes(choice)));
+  }
+  assert.deepEqual(roundSettings('jigsaw', 1, {}), { settings: {}, rule: null });
 });
 
 test('brick breaker rounds its goal up and reflects the ball off the side it struck', () => {
@@ -90,6 +194,7 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
     shooter: {},
     quiz: { questions: [{ text: '確認用', choices: ['A', 'B'], answer: 0 }] },
     breaker: { lives: 5 },
+    jigsaw: {},
   };
   const page = { title: '<月> & "星"', author: 'テスト作者', links: [{ label: '作品集', url: 'https://example.com/works' }], url: 'https://example.com/play' };
   for (const [game, settings] of Object.entries(samples)) {
@@ -124,8 +229,16 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
     assert.match(manifest.id, /^[0-9a-f]{12}$/);
     assert.match(manifest.consentKey, /^[0-9a-f]{12}$/);
     if (game === 'breaker') assert.equal(stage.regions.length, 48);
-    if (game === 'shooter') {
-      assert.equal(stage.regions.length, 48);
+    if (game === 'jigsaw') {
+      const tileWidth = stage.width / 4;
+      const tileHeight = stage.height / 6;
+      assert.ok(Number.isInteger(tileWidth) && Number.isInteger(tileHeight));
+      assert.deepEqual(stage.regions, Array.from({ length: 24 }, (_, index) => ({
+        left: index % 4 * tileWidth, top: Math.floor(index / 4) * tileHeight, width: tileWidth, height: tileHeight,
+      })));
+    }
+    if (game === 'shooter') assert.equal(stage.regions.length, 48);
+    if (game === 'shooter' || game === 'territory') {
       const boss = await readFile(path.join(output, 'enemies', 'paper', 'boss.webp'));
       assert.deepEqual(boss, await readFile(new URL('../assets/enemies/paper/boss.webp', import.meta.url)));
     } else assert.ok(!filenames.includes('enemies'));
@@ -220,9 +333,9 @@ test('one distribution holds several games, each with its own stages, images, an
   // Each stage is sized from its own base image.
   assert.ok(blocks.stages[0].width > blocks.stages[0].height && blocks.stages[1].width < blocks.stages[1].height);
   assert.deepEqual(border.stages.map(stage => [stage.base, stage.settings.hazards]), [['images/border-s1.webp', 2], [undefined, 4]]);
-  assert.deepEqual(quiz.stages.map(stage => stage.settings.questions.map(entry => entry.text)), [['一', '二'], ['三', '四'], ['五']]);
+  assert.deepEqual(quiz.stages.map(stage => stage.settings.questions.map(entry => entry.text)), [['一', '二', '三', '四'], ['一', '二', '三', '四'], ['五']]);
   assert.equal(fleet.shareText, '遊んでみてください');
-  assert.deepEqual(await readdir(path.join(output, 'enemies')), ['flat']);
+  assert.deepEqual((await readdir(path.join(output, 'enemies'))).sort(), ['flat', 'tide']);
   const rewards = await readdir(path.join(output, 'rewards'));
   assert.equal(rewards.filter(name => name.endsWith('-full.zip')).length, 8);
   assert.ok(rewards.includes('blocks-s2-part-3.zip') && rewards.includes('fleet-s1-part-47.zip'));
@@ -250,6 +363,68 @@ test('one distribution holds several games, each with its own stages, images, an
   await broken(games => { games[0].id = 'rewards'; }, /id は/);
   await save({ ...collection, game: 'blocks' });
   await assert.rejects(readConfig(file), /どちらか一方/);
+});
+
+test('offline builds produce isolated single HTML files without modifying Cloudflare output', async t => {
+  const { directory, file, save } = await project(t);
+  const title = '</script><img src=x> お試し';
+  const question = { text: title, choices: ['A', 'B', 'C'], answer: 0, imageRegion: [.1, .2, .3, .4] };
+  const games = [
+    { id: 'exam', game: 'quiz', title, images: { base: 'base.png', rewards: Array(10).fill('reward.png') },
+      settings: { count: 1, questions: [question, ...Array.from({ length: 4 }, (_, index) => ({ ...question, text: `追加問題${index + 1}` }))] } },
+    { id: 'fleet', game: 'shooter', enemyPack: 'flat', settings: { highlightTiles: [1, 2, 2] }, images: { base: 'base.png', reward: 'reward.png' } },
+    { id: 'border', game: 'territory', enemyPack: 'paper', images: { base: 'base.png', reward: 'reward.png' },
+      settings: { mask: [[.1, .1], [.9, .1], [.9, .9], [.1, .9]] } },
+    { game: 'jigsaw', images: { base: 'base.png', reward: 'reward.png' } },
+  ];
+  await save({ images: undefined, games });
+  const online = await build(file);
+  const before = await readFile(path.join(online, 'game.json'), 'utf8');
+  const offline = await build(file, { offline: true });
+  assert.equal(offline, path.join(directory, 'download'));
+  assert.deepEqual((await readdir(offline)).sort(), ['game-border.html', 'game-exam.html', 'game-fleet.html', 'game-jigsaw.html']);
+  assert.equal(await readFile(path.join(online, 'game.json'), 'utf8'), before);
+  const get = async name => {
+    const html = await readFile(path.join(offline, `game-${name}.html`), 'utf8');
+    assert.doesNotMatch(html, /<script[^>]+src=|<link rel="stylesheet"/);
+    assert.doesNotMatch(html, /<img src=x>/);
+    return JSON.parse(html.match(/<script id="game-data" type="application\/json">([^\n]+)<\/script>/)[1]);
+  };
+  const quiz = await get('exam');
+  assert.equal(quiz.manifest.menu, false);
+  assert.equal(quiz.manifest.games.length, 1);
+  assert.equal(quiz.manifest.games[0].stages.length, 10);
+  assert.equal(quiz.manifest.games[0].stages[0].settings.questions.length, 5);
+  assert.equal(quiz.manifest.games[0].stages[0].settings.questions[0].text, title);
+  assert.deepEqual(quiz.manifest.games[0].stages[0].settings.questions[0].imageRegion, question.imageRegion);
+  assert.deepEqual(Object.keys(quiz.assets).sort(), ['images/exam-ambient.webp', 'images/exam-s1.webp']);
+  assert.deepEqual(Object.keys(quiz.archives), Array.from({ length: 10 }, (_, i) => `exam-s${i + 1}-full`));
+  const id = 'exam-s10-full';
+  const reader = new ZipReader(new Uint8ArrayReader(Buffer.from(quiz.archives[id], 'base64')), { useWebWorkers: false });
+  try {
+    const [entry] = await reader.getEntries();
+    assert.equal(entry.encrypted, true);
+    const password = quiz.seals.map((part, index) => part[id][(id.length + index) % 3]).join('');
+    const bytes = await entry.getData(new Uint8ArrayWriter(), { password, checkSignature: true });
+    assert.equal((await sharp(bytes).metadata()).format, 'webp');
+  } finally {
+    await reader.close();
+  }
+  const shooter = await get('fleet');
+  assert.deepEqual(shooter.manifest.games[0].stages[0].settings.highlightTiles, [1, 2]);
+  assert.equal(Object.keys(shooter.archives).length, 49);
+  assert.ok(shooter.assets['enemies/flat/boss.webp']);
+  const territory = await get('border');
+  const enemyAsset = 'enemies/paper/boss.webp';
+  assert.equal(territory.assets[enemyAsset], await readFile(path.join(online, enemyAsset), 'base64'));
+  const jigsaw = await get('jigsaw');
+  assert.equal(jigsaw.manifest.games[0].title, 'スピードジグソー');
+  assert.equal(Object.keys(jigsaw.archives).length, 25);
+  assert.ok(jigsaw.archives['jigsaw-s1-part-23']);
+  games[0].images.rewards.push('reward.png');
+  await save({ images: undefined, games });
+  await assert.rejects(build(file, { offline: true }), /1〜10枚/);
+  assert.deepEqual(await get('exam'), quiz);
 });
 
 test('the territory mask is drafted from the difference between the two images or from a cut-out', async t => {

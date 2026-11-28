@@ -1,12 +1,11 @@
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { games, themes, enemyPacks } from '../src/catalog.js';
-import { pickQuestions } from '../src/quiz.js';
+import { games, themes, enemyPacks, tileCount } from '../src/catalog.js';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const work = path.join(root, 'work');
-export const maxStages = 8;
+export const maxStages = 10;
 export const maxGames = 8;
 
 export function isInside(parent, child) {
@@ -77,8 +76,13 @@ function parseTerritory(value) {
   };
 }
 
+function highlights(value = []) {
+  if (!Array.isArray(value) || value.length > tileCount) throw new Error('highlightTiles はタイル番号の配列です。');
+  return [...new Set(value.map(index => number(index, 'highlightTiles', 0, tileCount - 1)))];
+}
+
 function parseShooter(value) {
-  allowed(value, 'settings', ['lives', 'waveSeconds', 'midBossHp', 'bossHp', 'bulletSpeed', 'autoFire']);
+  allowed(value, 'settings', ['lives', 'waveSeconds', 'midBossHp', 'bossHp', 'bulletSpeed', 'autoFire', 'highlightTiles']);
   if (value.autoFire !== undefined && typeof value.autoFire !== 'boolean') throw new Error('autoFire は true または false です。');
   return {
     lives: number(value.lives ?? 5, 'lives', 1, 20),
@@ -87,6 +91,7 @@ function parseShooter(value) {
     bossHp: number(value.bossHp ?? 42, 'bossHp', 1, 240),
     bulletSpeed: number(value.bulletSpeed ?? 112, 'bulletSpeed', 45, 280),
     autoFire: value.autoFire ?? true,
+    highlightTiles: highlights(value.highlightTiles),
   };
 }
 
@@ -96,14 +101,24 @@ function parseQuiz(value) {
   const questions = value.questions.map((entry, index) => {
     const label = `questions[${index}]`;
     object(entry, label);
-    allowed(entry, label, ['text', 'choices', 'answer']);
+    allowed(entry, label, ['text', 'choices', 'answer', 'imageRegion']);
     if (!Array.isArray(entry.choices) || entry.choices.length < 2 || entry.choices.length > 4) {
       throw new Error(`${label}.choices は選択肢を2〜4個指定してください。`);
+    }
+    let region;
+    if (entry.imageRegion !== undefined) {
+      if (!Array.isArray(entry.imageRegion) || entry.imageRegion.length !== 4) throw new Error(`${label}.imageRegion は [x, y, 幅, 高さ] で指定してください。`);
+      region = entry.imageRegion.map(coordinate => number(coordinate, `${label}.imageRegion`, 0, 1, false));
+      if (!region[2] || !region[3]) throw new Error(`${label}.imageRegion の幅と高さには0より大きい値が必要です。`);
+      if (region[0] + region[2] > 1 + Number.EPSILON || region[1] + region[3] > 1 + Number.EPSILON) {
+        throw new Error(`${label}.imageRegion が画像の外にはみ出しています。`);
+      }
     }
     return {
       text: string(entry.text, `${label}.text`),
       choices: entry.choices.map(choice => string(choice, `${label}.choices`)),
       answer: number(entry.answer, `${label}.answer`, 0, entry.choices.length - 1),
+      ...(region && { imageRegion: region }),
     };
   });
   const count = number(value.count ?? Math.min(5, questions.length), 'count', 1, questions.length);
@@ -115,13 +130,14 @@ function parseQuiz(value) {
 }
 
 function parseBreaker(value) {
-  allowed(value, 'settings', ['targetPercent', 'lives', 'ballSpeed', 'toughRows', 'paddleWidth']);
+  allowed(value, 'settings', ['targetPercent', 'lives', 'ballSpeed', 'toughRows', 'paddleWidth', 'highlightTiles']);
   return {
     targetPercent: number(value.targetPercent ?? 80, 'targetPercent', 10, 100),
     lives: number(value.lives ?? 3, 'lives', 1, 9),
     ballSpeed: number(value.ballSpeed ?? 250, 'ballSpeed', 120, 480),
     toughRows: number(value.toughRows ?? 2, 'toughRows', 0, 8),
     paddleWidth: number(value.paddleWidth ?? 78, 'paddleWidth', 40, 160),
+    highlightTiles: highlights(value.highlightTiles),
   };
 }
 
@@ -158,7 +174,12 @@ function parseLinks(value) {
   });
 }
 
-const parsers = { blocks: parseBlocks, territory: parseTerritory, shooter: parseShooter, quiz: parseQuiz, breaker: parseBreaker };
+function parseJigsaw(value) {
+  allowed(value, 'settings', []);
+  return {};
+}
+
+const parsers = { blocks: parseBlocks, territory: parseTerritory, shooter: parseShooter, quiz: parseQuiz, breaker: parseBreaker, jigsaw: parseJigsaw };
 const stageSelects = { sequence: true, free: true };
 // Folder names the build uses beside the per-game pages.
 const reservedIds = ['rewards', 'enemies', 'images'];
@@ -236,12 +257,12 @@ function parseGame(raw, where, directory, defaults) {
       stages: stages.map((stage, index) => {
         let settings;
         try {
-          settings = parsers[game]({ ...shared, ...stage.settings });
+          const { randomRule, ...options } = { ...shared, ...stage.settings };
+          settings = parsers[game](options);
+          if (randomRule !== undefined) settings.randomRule = flag(randomRule, 'randomRule');
         } catch (error) {
           throw new Error(where || stages.length > 1 ? `${where}ステージ${index + 1}: ${error.message}` : error.message);
         }
-        // Stages that share one question list take turns through it; a stage with its own list starts at the top.
-        if (game === 'quiz') settings = { ...settings, questions: pickQuestions(settings, stage.settings.questions ? 0 : index) };
         return { settings };
       }),
     },

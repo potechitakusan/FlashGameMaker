@@ -6,16 +6,32 @@ export function quizWon(correct, settings) {
   return correct * 100 > settings.rate * (settings.count ?? settings.questions.length);
 }
 
-// Each level asks the next `count` questions and wraps around when the list runs out.
-export function pickQuestions({ questions, count }, level) {
-  return Array.from({ length: count }, (_, index) => questions[(level * count + index) % questions.length]);
+function shuffled(items, random) {
+  const result = [...items];
+  for (let index = result.length - 1; index > 0; index--) {
+    const other = Math.floor(random() * (index + 1));
+    [result[index], result[other]] = [result[other], result[index]];
+  }
+  return result;
 }
 
-export function mount({ config, area, status, isRunning, level, makeGallery, finish }) {
+export function pickQuestions({ questions, count }, random = Math.random) {
+  return shuffled(questions, random).slice(0, count).map(question => {
+    const order = shuffled(question.choices.map((_, index) => index), random);
+    return { ...question, choices: order.map(index => question.choices[index]), answer: order.indexOf(question.answer) };
+  });
+}
+
+export function mount({ config, area, status, isRunning, makeGallery, finish, baseUrl, signal }) {
   const { settings } = config;
-  const questions = pickQuestions(settings, level);
+  const questions = pickQuestions(settings);
   let index = 0;
   let correct = 0;
+  let streak = 0;
+  let combo = 0;
+  let help = settings.initialHelp ? 1 : 0;
+  let rescueUsed = false;
+  const threshold = settings.helpStreak ?? 3;
   const stats = statRow(status, ['問題', '正答', 'クリア条件']);
   const layout = el('div', 'quiz-layout');
   const card = el('section', 'quiz-card');
@@ -24,6 +40,23 @@ export function mount({ config, area, status, isRunning, level, makeGallery, fin
   layout.append(gallery.element, card);
   area.append(layout);
   const goal = settings.minimumCorrect === undefined ? `>${settings.rate}%` : `≥${settings.minimumCorrect} 問`;
+
+  function picture(region) {
+    if (!region) return null;
+    const [x, y, w, h] = region;
+    const image = new Image();
+    const canvas = el('canvas', 'quiz-crop');
+    canvas.width = Math.max(1, Math.round(w * config.width));
+    canvas.height = Math.max(1, Math.round(h * config.height));
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', '問題に使うイラストの拡大部分');
+    image.addEventListener('load', () => {
+      canvas.getContext('2d').drawImage(image, x * image.naturalWidth, y * image.naturalHeight, w * image.naturalWidth, h * image.naturalHeight,
+        0, 0, canvas.width, canvas.height);
+    }, { once: true, signal });
+    image.src = baseUrl;
+    return canvas;
+  }
 
   function render() {
     stats(`${index + 1} / ${questions.length}`, correct, goal);
@@ -40,13 +73,18 @@ export function mount({ config, area, status, isRunning, level, makeGallery, fin
       // Only the chosen answer is marked, so a replay still has something to solve.
       judged = true;
       const right = selected === question.answer;
-      if (right) correct++;
+      if (right) {
+        correct++;
+        combo = Math.max(combo, ++streak);
+        if (streak % threshold === 0) help = 1;
+      } else streak = 0;
       players[selected].classList.add(right ? 'right' : 'wrong');
       players[selected].firstChild.textContent = right ? '○' : '×';
-      verdict.textContent = right ? '正解！' : '不正解…';
-      sfx(right ? 'good' : 'bad');
+      verdict.textContent = right ? (streak % threshold === 0 && index + 1 < questions.length ? '正解！ ヘルプを獲得しました。' : '正解！') : '不正解…';
+      sfx(right ? 'good' : 'bad', streak);
       stats(`${index + 1} / ${questions.length}`, correct, goal);
       skip.hidden = true;
+      hint.hidden = true;
       submit.textContent = index + 1 < questions.length ? '次の問題へ' : '結果を見る';
     });
     submit.disabled = true;
@@ -63,15 +101,38 @@ export function mount({ config, area, status, isRunning, level, makeGallery, fin
       choices.append(item);
       return item;
     });
-    const skip = button('secondary', 'スキップ', () => { if (isRunning()) next(); });
-    actions.append(skip, submit);
-    card.replaceChildren(el('span', 'eyebrow', `QUESTION ${String(index + 1).padStart(2, '0')}`), el('h2', '', question.text), choices, verdict, actions);
+    const skip = button('secondary', 'スキップ', () => { if (isRunning()) { streak = 0; next(); } });
+    const hint = button('secondary', '選択肢を2つにする', () => {
+      if (!isRunning() || judged || !help) return;
+      const alternative = players.findIndex((_, option) => option !== question.answer);
+      players.forEach((item, option) => { item.hidden = option !== question.answer && option !== alternative; });
+      if (players[selected]?.hidden) {
+        players[selected].setAttribute('aria-pressed', 'false');
+        selected = -1;
+        submit.disabled = true;
+      }
+      help = 0;
+      hint.hidden = true;
+      sfx('tap');
+    });
+    hint.hidden = !help || question.choices.length < 3;
+    actions.append(hint, skip, submit);
+    card.replaceChildren(...[el('span', 'eyebrow', `QUESTION ${String(index + 1).padStart(2, '0')}`), el('h2', '', question.text),
+      picture(question.imageRegion), choices, verdict, actions].filter(Boolean));
   }
 
   function next() {
     index++;
-    if (index >= questions.length) finish(quizWon(correct, settings), `${questions.length} 問中 ${correct} 問正解しました。`);
-    else render();
+    if (index >= questions.length) finish(quizWon(correct, settings), `${questions.length} 問中 ${correct} 問正解しました。`,
+      { progress: 100 * correct / questions.length, misses: questions.length - correct, combo });
+    else {
+      const remaining = questions.length - index;
+      if (!help && !rescueUsed && index > correct && quizWon(correct + remaining, settings) && !quizWon(correct + remaining - 1, settings)) {
+        rescueUsed = true;
+        help = 1;
+      }
+      render();
+    }
   }
   render();
 }

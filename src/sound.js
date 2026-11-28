@@ -30,7 +30,7 @@ export function setMuted(value) {
   try { localStorage.setItem(storageKey, value ? '1' : '0'); } catch { /* The choice then lasts for this visit. */ }
 }
 
-export function sfx(name) {
+export function sfx(name, streak = 1) {
   if (muted || !globalThis.AudioContext) return;
   try {
     context ??= new AudioContext();
@@ -40,7 +40,7 @@ export function sfx(name) {
       const oscillator = context.createOscillator();
       const gain = context.createGain();
       oscillator.type = type;
-      oscillator.frequency.value = frequency;
+      oscillator.frequency.value = frequency * 2 ** (Math.min(12, Math.max(0, streak - 1)) / 12);
       gain.gain.setValueAtTime(0, now + at);
       gain.gain.linearRampToValueAtTime(peak, now + at + .008);
       gain.gain.exponentialRampToValueAtTime(.0001, now + at + length);
