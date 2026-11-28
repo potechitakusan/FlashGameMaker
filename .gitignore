@@ -1,0 +1,7 @@
+/maintenance/
+/work/
+.svn/
+node_modules/
+.env
+.env.*
+!.env.example

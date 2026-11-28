@@ -1,0 +1,13 @@
+{
+  "name": "flashgamemaker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": { "game": "node tools/game.mjs", "test": "node --test" },
+  "dependencies": {
+    "@zip.js/zip.js": "2.8.26",
+    "sharp": "0.34.5"
+  }
+}
