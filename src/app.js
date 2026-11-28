@@ -4,7 +4,10 @@ import { button, el, getPalette } from './ui.js';
 import { openReward } from './vault.js';
 
 const app = document.querySelector('#app');
-const config = await fetch('./game.json').then(response => {
+// Every file sits beside this script. A game's own page is one folder below, so paths are resolved from here.
+const at = file => new URL(file, import.meta.url).href;
+const rootPath = new URL('./', import.meta.url).pathname;
+const config = await fetch(at('./game.json')).then(response => {
   if (!response.ok) throw new Error('ゲーム設定を読み込めませんでした。');
   return response.json();
 }).catch(error => {
@@ -15,23 +18,37 @@ const config = await fetch('./game.json').then(response => {
 
 if (config) await run(config);
 
-// Cookies are scoped to this game's folder, so games published side by side keep separate records.
-function cookiePath() { return location.pathname.replace(/[^/]*$/, ''); }
+// localhost and bare IP addresses are shared by every game a player runs on their own machine or network.
+function isLocalHost(host) {
+  return !host || host === 'localhost' || host.endsWith('.localhost') || host.includes(':') || /^[\d.]+$/.test(host);
+}
 function readCookie(name) {
   return document.cookie.split('; ').find(entry => entry.startsWith(`${name}=`))?.slice(name.length + 1);
 }
-function writeCookie(name, value) {
-  document.cookie = `${name}=${value}; Max-Age=31536000; Path=${cookiePath()}; SameSite=Lax`;
+function writeCookie(name, value, path) {
+  document.cookie = `${name}=${value}; Max-Age=31536000; Path=${path}; SameSite=Lax`;
 }
 
-async function run(config) {
-  const { game, title, theme, width, height, author, links = [], stages, consent, key } = config;
-  const description = games[game];
-  const { mount } = await import(`./${game}.js`).catch(error => {
+async function run(manifest) {
+  const { theme, author, links = [], consent, id, consentKey } = manifest;
+  // The page names its game. The top page of a distribution with several games names none and lists them.
+  const game = manifest.games.find(entry => entry.id === document.documentElement.dataset.game) ?? (manifest.menu ? null : manifest.games[0]);
+  const description = game ? games[game.game] : { name: 'ゲーム選択', english: 'GAME SELECT', icon: '☰', rules: '' };
+  const title = game ? game.title : manifest.title;
+  const stages = game?.stages ?? [];
+  const count = stages.length;
+  const config = { ...manifest, ...game };
+  // Consent is kept once per host name and consent text. On a local address the distribution's own ID is added,
+  // because unrelated games share that address. Progress always stays with this distribution's folder.
+  const local = isLocalHost(location.hostname);
+  const consentCookie = local ? `fgm_ok_${id}_${consentKey}` : `fgm_ok_${consentKey}`;
+  const progressCookie = entry => `fgm_stage_${id}_${entry.id}`;
+  const readProgress = entry => (Number.parseInt(readCookie(progressCookie(entry)), 10) || 0) & ((1 << entry.stages.length) - 1);
+  const { mount } = game ? await import(`./${game.game}.js`).catch(error => {
     console.error(error);
     return {};
-  });
-  if (!mount) {
+  }) : {};
+  if (game && !mount) {
     app.replaceChildren(el('p', 'boot', 'ゲーム本体を読み込めませんでした。'));
     app.removeAttribute('aria-busy');
     return;
@@ -101,21 +118,31 @@ async function run(config) {
 
   let round;
   let pause;
-  // level counts from 0. Level n starts from the reward of level n - 1 and unlocks reward n + 1.
-  let cleared = Math.min(stages, Math.max(0, Number.parseInt(readCookie(`fgm_stage_${key}`), 10) || 0));
-  let level = Math.min(cleared, stages - 1);
-  let currentBase = './base.webp';
-  const pictures = new Map();
-  // Finished rewards stay open for the visit: a later level uses the previous reward as its starting picture.
-  function picture(number) {
-    if (!number) return Promise.resolve('./base.webp');
-    if (!pictures.has(number)) {
-      pictures.set(number, openReward(`s${number}-full`).then(blob => URL.createObjectURL(blob)).catch(error => {
-        pictures.delete(number);
+  // level counts from 0. Cleared stages are kept as one bit each, so stages can be cleared in any order.
+  let done = game ? readProgress(game) : 0;
+  const isCleared = index => Boolean(done & (1 << index));
+  const isOpen = index => game.stageSelect === 'free' || (done & ((1 << index) - 1)) === (1 << index) - 1;
+  // The stage to offer first: the earliest one not cleared yet, or the last one when all are cleared.
+  function nextStage() {
+    const index = stages.findIndex((_, number) => !isCleared(number));
+    return index < 0 ? count - 1 : index;
+  }
+  let level = game ? nextStage() : 0;
+  let currentBase;
+  const rewards = new Map();
+  // Opened rewards stay in memory for the visit.
+  function fullReward(index) {
+    if (!rewards.has(index)) {
+      rewards.set(index, openReward(`${game.id}-s${index + 1}-full`).then(blob => URL.createObjectURL(blob)).catch(error => {
+        rewards.delete(index);
         throw error;
       }));
     }
-    return pictures.get(number);
+    return rewards.get(index);
+  }
+  // A stage starts from its own base image, or from the previous stage's reward when it has none.
+  function startPicture(index) {
+    return stages[index].base ? Promise.resolve(at(`./${stages[index].base}`)) : fullReward(index - 1);
   }
 
   const pointers = new Set();
@@ -158,12 +185,12 @@ async function run(config) {
 
   function screen(name, ...children) {
     stage.dataset.screen = name;
-    markTitle.textContent = name !== 'play' ? description.name : stages > 1 ? `${title}　${level + 1}/${stages}` : title;
+    markTitle.textContent = name !== 'play' ? description.name : count > 1 ? `${title}　${level + 1}/${count}` : title;
     stage.replaceChildren(...children.filter(Boolean));
     window.scrollTo(0, 0);
   }
 
-  function hero(source) {
+  function hero(source, { width, height }) {
     const figure = el('figure', 'hero');
     const frame = el('div', 'illustration hero-frame');
     const image = baseImage(width, height, source);
@@ -200,6 +227,13 @@ async function run(config) {
     return footer;
   }
 
+  function menuLink() {
+    if (!manifest.menu) return null;
+    const link = el('a', 'secondary link-button', 'ゲーム選択へ');
+    link.href = at('./');
+    return link;
+  }
+
   function shareButton(text, note) {
     const canCopy = window.isSecureContext && navigator.clipboard;
     if (!navigator.share && !canCopy) return null;
@@ -224,7 +258,7 @@ async function run(config) {
     note.setAttribute('role', 'status');
     box.append(el('span', 'eyebrow', 'BEFORE YOU PLAY'), el('h1', '', title), el('p', 'consent-text', consent.text),
       button('primary', consent.button, () => {
-        writeCookie(`fgm_ok_${key}`, '1');
+        writeCookie(consentCookie, '1', local ? rootPath : '/');
         sfx('tap');
         enter();
       }),
@@ -235,15 +269,42 @@ async function run(config) {
   function enter() {
     const ambient = el('div', 'ambient');
     ambient.setAttribute('aria-hidden', 'true');
+    ambient.style.setProperty('--ambient-image', `url("${at(`./images/${(game ?? manifest.games[0]).id}-ambient.webp`)}")`);
     document.body.prepend(ambient);
-    showStart();
+    if (game) showStart();
+    else showMenu();
+  }
+
+  function showMenu() {
+    const intro = el('div', 'intro');
+    intro.append(el('h1', '', title), el('p', '', '遊ぶゲームを選んでください。'));
+    const list = el('nav', 'game-list');
+    list.setAttribute('aria-label', 'ゲーム選択');
+    for (const entry of manifest.games) {
+      const kind = games[entry.game];
+      const card = el('a', 'game-card');
+      card.href = at(`./${entry.id}/`);
+      const thumb = el('img');
+      thumb.alt = '';
+      thumb.width = thumb.height = 76;
+      thumb.draggable = false;
+      thumb.src = at(`./images/${entry.id}-thumb.webp`);
+      let cleared = 0;
+      for (let bits = readProgress(entry); bits; bits >>= 1) cleared += bits & 1;
+      const text = el('span', 'game-card-text');
+      text.append(el('span', 'micro', kind.english), el('strong', '', entry.title),
+        el('small', '', `${kind.name}・${entry.stages.length} ステージ${cleared ? `（${cleared} クリア）` : ''}`));
+      card.append(thumb, text);
+      list.append(card);
+    }
+    screen('menu', intro, list, credits());
   }
 
   function showStart() {
     stop();
     const intro = el('div', 'intro');
     intro.append(el('h1', '', title), el('p', '', description.rules));
-    const art = hero('./base.webp');
+    const art = hero(at(`./${stages[0].base}`), stages[0]);
     art.frame.append(el('span', 'badge', 'クリアで絵が変わる'));
     const begin = button('primary', '', async () => {
       sfx('start');
@@ -258,31 +319,34 @@ async function run(config) {
     async function choose(index) {
       level = index;
       chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(i === level)));
-      begin.textContent = stages > 1 ? `ステージ ${level + 1} をはじめる` : 'ゲームをはじめる';
+      begin.textContent = count > 1 ? `ステージ ${level + 1} をはじめる` : 'ゲームをはじめる';
       note.textContent = '';
       try {
-        const source = await picture(level);
-        if (level === index) art.image.src = source;
+        const source = await startPicture(level);
+        if (level !== index) return;
+        art.image.width = stages[index].width;
+        art.image.height = stages[index].height;
+        art.image.src = source;
       } catch {
         if (level === index) note.textContent = 'ステージの絵を開けませんでした。もう一度選んでください。';
       }
     }
-    if (stages > 1) {
+    if (count > 1) {
       picker = el('div', 'stage-picker');
       picker.setAttribute('role', 'group');
       picker.setAttribute('aria-label', 'ステージ選択');
-      for (let index = 0; index < stages; index++) {
-        const open = index <= cleared;
+      for (let index = 0; index < count; index++) {
+        const open = isOpen(index);
         const chip = button('stage-chip', undefined, () => choose(index));
-        chip.append(el('small', '', index < cleared ? 'CLEAR' : open ? 'STAGE' : 'LOCK'), el('b', '', String(index + 1)));
-        chip.setAttribute('aria-label', `ステージ ${index + 1}${index < cleared ? '（クリア済み）' : open ? '' : '（未開放）'}`);
+        chip.append(el('small', '', isCleared(index) ? 'CLEAR' : open ? 'STAGE' : 'LOCK'), el('b', '', String(index + 1)));
+        chip.setAttribute('aria-label', `ステージ ${index + 1}${isCleared(index) ? '（クリア済み）' : open ? '' : '（未開放）'}`);
         chip.disabled = !open;
         chips.push(chip);
         picker.append(chip);
       }
     }
-    screen('start', intro, art.figure, picker, note, begin, credits());
-    void choose(Math.min(level, cleared, stages - 1));
+    screen('start', intro, art.figure, picker, note, begin, menuLink(), credits());
+    void choose(isOpen(level) ? level : nextStage());
   }
 
   async function play() {
@@ -291,7 +355,7 @@ async function run(config) {
     round = controller;
     const signal = controller.signal;
     try {
-      currentBase = await picture(level);
+      currentBase = await startPicture(level);
     } catch {
       if (round === controller) showStart();
       return;
@@ -303,9 +367,11 @@ async function run(config) {
     pauseButton.hidden = false;
     let paused = false;
     const isRunning = () => !paused && !document.hidden && !signal.aborted;
-    const vault = parts(signal, level + 1);
-    const setPaused = mount({ config, area, status, signal, isRunning, palette: getPalette(), level, baseUrl: currentBase,
-      makeGallery: () => gallery(config, vault, signal, currentBase), openPart: vault, finish });
+    const vault = parts(signal, `${game.id}-s${level + 1}`);
+    // Each stage has its own picture size, tiles, and difficulty settings.
+    const stageConfig = { ...config, ...stages[level] };
+    const setPaused = mount({ config: stageConfig, area, status, signal, isRunning, palette: getPalette(), level, baseUrl: currentBase,
+      makeGallery: () => gallery(stageConfig, vault, signal, currentBase), openPart: vault, finish });
     pause = value => {
       paused = value;
       setPaused?.(value);
@@ -323,15 +389,16 @@ async function run(config) {
     const controller = new AbortController();
     round = controller;
     const signal = controller.signal;
-    if (won && level + 1 > cleared) {
-      cleared = level + 1;
-      writeCookie(`fgm_stage_${key}`, String(cleared));
+    if (won && !isCleared(level)) {
+      done |= 1 << level;
+      writeCookie(progressCookie(game), String(done), rootPath);
     }
-    const last = level + 1 >= stages;
+    const last = level + 1 >= count;
+    const complete = count > 1 && done === (1 << count) - 1 && (last || game.stageSelect === 'free');
     const head = el('div', 'result-head');
-    const label = !won ? 'TRY AGAIN' : stages > 1 ? `STAGE ${level + 1} / ${stages} CLEAR` : 'STAGE CLEAR';
-    head.append(el('span', 'eyebrow', label), el('h1', '', !won ? 'あと少し！' : stages > 1 && last ? 'コンプリート！' : 'クリア！'), el('p', '', score));
-    const art = hero(currentBase);
+    const label = !won ? 'TRY AGAIN' : count > 1 ? `STAGE ${level + 1} / ${count} CLEAR` : 'STAGE CLEAR';
+    head.append(el('span', 'eyebrow', label), el('h1', '', !won ? 'あと少し！' : complete ? 'コンプリート！' : 'クリア！'), el('p', '', score));
+    const art = hero(currentBase, stages[level]);
     const message = el('p', 'hint');
     message.setAttribute('role', 'status');
     const retry = button('secondary', '報酬画像を読み直す', load);
@@ -352,7 +419,7 @@ async function run(config) {
     const row = el('div', 'action-row');
     const share = shareButton(won ? config.shareText ?? `「${title}」をクリアしました！` : `「${title}」に挑戦中です。`, message);
     row.append(...[won && !last ? again('secondary') : null, share, button('secondary', '最初の画面へ', showStart)].filter(Boolean));
-    screen(won ? 'clear' : 'over', head, art.figure, compare, message, retry, forward, save, row, credits());
+    screen(won ? 'clear' : 'over', head, art.figure, compare, message, retry, forward, save, row, menuLink(), credits());
     sfx(won ? 'win' : 'lose');
     if (!won) return;
 
@@ -369,7 +436,7 @@ async function run(config) {
       retry.hidden = true;
       message.textContent = '報酬画像を開いています…';
       try {
-        const url = await picture(level + 1);
+        const url = await fullReward(level);
         if (signal.aborted) return;
         const reward = el('img', 'reward-layer');
         reward.alt = 'クリア報酬の画像';
@@ -390,7 +457,7 @@ async function run(config) {
         compare.hidden = false;
         if (config.allowSave) {
           save.href = url;
-          save.download = `${title}${stages > 1 ? `-${level + 1}` : ''}.webp`;
+          save.download = `${title}${count > 1 ? `-${level + 1}` : ''}.webp`;
           save.hidden = false;
         }
       } catch {
@@ -402,7 +469,7 @@ async function run(config) {
     void load();
   }
 
-  if (readCookie(`fgm_ok_${key}`) === '1') enter();
+  if (readCookie(consentCookie) === '1') enter();
   else showConsent();
 }
 
@@ -416,12 +483,12 @@ function baseImage(width, height, source) {
   return image;
 }
 
-// Opens the encrypted tiles of one level and releases their object URLs when the round ends.
-function parts(signal, number) {
+// Opens the encrypted tiles of one stage and releases their object URLs when the round ends.
+function parts(signal, prefix) {
   const urls = [];
   signal.addEventListener('abort', () => urls.forEach(URL.revokeObjectURL), { once: true });
   return async index => {
-    const blob = await openReward(`s${number}-part-${index}`, signal);
+    const blob = await openReward(`${prefix}-part-${index}`, signal);
     if (signal.aborted) return null;
     const url = URL.createObjectURL(blob);
     urls.push(url);

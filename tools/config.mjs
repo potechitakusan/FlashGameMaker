@@ -2,10 +2,12 @@ import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { games, themes, enemyPacks } from '../src/catalog.js';
+import { pickQuestions } from '../src/quiz.js';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const work = path.join(root, 'work');
 export const maxStages = 8;
+export const maxGames = 8;
 
 export function isInside(parent, child) {
   const relative = path.relative(parent, child);
@@ -157,39 +159,143 @@ function parseLinks(value) {
 }
 
 const parsers = { blocks: parseBlocks, territory: parseTerritory, shooter: parseShooter, quiz: parseQuiz, breaker: parseBreaker };
+const stageSelects = { sequence: true, free: true };
+// Folder names the build uses beside the per-game pages.
+const reservedIds = ['rewards', 'enemies', 'images'];
+const sharedFields = ['title', 'theme', 'enemyPack', 'credits', 'author', 'links', 'shareText', 'url', 'sound', 'consent', 'allowSave', 'linkPreview'];
+const gameFields = ['game', 'title', 'enemyPack', 'images', 'stages', 'stageSelect', 'settings', 'shareText'];
+
+// One entry per stage of the raw JSON: where its images are and which object holds its own settings.
+// `images` is the short form for one picture that changes step by step; its stages share the game's settings.
+export function rawStages(raw) {
+  const entries = raw?.game !== undefined ? [raw] : Array.isArray(raw?.games) ? raw.games : [];
+  return entries.flatMap(entry => {
+    const id = entry === raw ? entry.game : entry?.id ?? entry?.game;
+    if (entry?.images) {
+      const rewards = entry.images.rewards ?? [entry.images.reward];
+      if (!Array.isArray(rewards)) return [];
+      return rewards.map((reward, stage) => ({ id, game: entry.game, stage, holder: entry, base: stage ? rewards[stage - 1] : entry.images.base, reward }));
+    }
+    if (!Array.isArray(entry?.stages)) return [];
+    return entry.stages.map((item, stage, all) => ({ id, game: entry.game, stage, holder: item, base: item?.base ?? all[stage - 1]?.reward, reward: item?.reward }));
+  });
+}
+
+function parseStages(raw, where, directory) {
+  if ((raw.images === undefined) === (raw.stages === undefined)) {
+    throw new Error(`${where}images（1枚の絵が段階的に変わる）か stages（ステージごとの画像）のどちらか一方を指定してください。`);
+  }
+  const resolve = (value, field) => path.resolve(directory, string(value, `${where}${field}`));
+  if (raw.images !== undefined) {
+    const images = object(raw.images, `${where}images`);
+    allowed(images, `${where}images`, ['base', 'reward', 'rewards']);
+    if ((images.reward === undefined) === (images.rewards === undefined)) {
+      throw new Error(`${where}images には reward（1枚）か rewards（段階順の配列）のどちらか一方を指定してください。`);
+    }
+    const rewards = images.rewards ?? [images.reward];
+    if (!Array.isArray(rewards) || !rewards.length || rewards.length > maxStages) {
+      throw new Error(`${where}images.rewards は1〜${maxStages}枚の配列で指定してください。`);
+    }
+    return rewards.map((value, index) => ({
+      base: index ? null : resolve(images.base, 'images.base'), reward: resolve(value, `images.rewards[${index}]`), settings: {},
+    }));
+  }
+  if (!Array.isArray(raw.stages) || !raw.stages.length || raw.stages.length > maxStages) {
+    throw new Error(`${where}stages は1〜${maxStages}件の配列で指定してください。`);
+  }
+  return raw.stages.map((entry, index) => {
+    const label = `${where}stages[${index}]`;
+    allowed(object(entry, label), label, ['base', 'reward', 'settings']);
+    if (!index && entry.base === undefined) throw new Error(`${label}.base に最初のステージの基本画像を指定してください。`);
+    return {
+      base: entry.base === undefined ? null : resolve(entry.base, `stages[${index}].base`),
+      reward: resolve(entry.reward, `stages[${index}].reward`),
+      settings: object(entry.settings ?? {}, `${label}.settings`),
+    };
+  });
+}
+
+function parseGame(raw, where, directory, defaults) {
+  const game = pick(raw.game, `${where}game`, games);
+  const stages = parseStages(raw, where, directory);
+  const stageSelect = pick(raw.stageSelect ?? 'sequence', `${where}stageSelect`, stageSelects);
+  // A stage without its own base starts from the previous reward, which only opens after that stage is cleared.
+  if (stageSelect === 'free' && stages.some(stage => !stage.base)) {
+    throw new Error(`${where}stageSelect が free のときは、stages の全ステージに base を指定してください。`);
+  }
+  const shared = object(raw.settings ?? {}, `${where}settings`);
+  const shareText = raw.shareText ?? defaults.shareText;
+  return {
+    imagePaths: stages.map(({ base, reward }) => ({ base, reward })),
+    config: {
+      game,
+      title: string(raw.title ?? games[game].name, `${where}title`),
+      enemyPack: pick(raw.enemyPack ?? defaults.enemyPack, `${where}enemyPack`, enemyPacks),
+      ...(shareText !== undefined && { shareText: string(shareText, `${where}shareText`) }),
+      stageSelect,
+      stages: stages.map((stage, index) => {
+        let settings;
+        try {
+          settings = parsers[game]({ ...shared, ...stage.settings });
+        } catch (error) {
+          throw new Error(where || stages.length > 1 ? `${where}ステージ${index + 1}: ${error.message}` : error.message);
+        }
+        // Stages that share one question list take turns through it; a stage with its own list starts at the top.
+        if (game === 'quiz') settings = { ...settings, questions: pickQuestions(settings, stage.settings.questions ? 0 : index) };
+        return { settings };
+      }),
+    },
+  };
+}
 
 export async function readConfig(filename) {
   const source = await localWorkPath(filename);
   const directory = path.dirname(source);
   await localWorkPath(directory);
-  const raw = object(JSON.parse((await readFile(source, 'utf8')).replace(/^\uFEFF/, '')), '設定');
-  allowed(raw, '設定', ['game', 'title', 'theme', 'enemyPack', 'images', 'settings', 'credits', 'author', 'links', 'shareText', 'url', 'sound', 'consent', 'allowSave', 'linkPreview']);
-  const game = pick(raw.game, 'game', games);
+  const raw = object(JSON.parse((await readFile(source, 'utf8')).replace(/^﻿/, '')), '設定');
+  if ((raw.game === undefined) === (raw.games === undefined)) {
+    throw new Error('game（ゲーム1種類）か games（複数ゲームの配列）のどちらか一方を指定してください。');
+  }
+  const single = raw.game !== undefined;
+  allowed(raw, '設定', single ? [...sharedFields, ...gameFields] : [...sharedFields, 'games']);
   const theme = pick(raw.theme ?? 'tide', 'theme', themes);
-  const enemyPack = pick(raw.enemyPack ?? theme, 'enemyPack', enemyPacks);
-  const images = object(raw.images, 'images');
-  allowed(images, 'images', ['base', 'reward', 'rewards']);
-  if ((images.reward === undefined) === (images.rewards === undefined)) throw new Error('images には reward（1枚）か rewards（段階順の配列）のどちらか一方を指定してください。');
-  const rewards = images.rewards ?? [images.reward];
-  if (!Array.isArray(rewards) || !rewards.length || rewards.length > maxStages) throw new Error(`images.rewards は1〜${maxStages}枚の配列で指定してください。`);
-  const resolve = (value, field) => path.resolve(directory, string(value, field));
+  const defaults = { enemyPack: pick(raw.enemyPack ?? theme, 'enemyPack', enemyPacks), shareText: raw.shareText };
+  let parsed;
+  if (single) {
+    parsed = [{ id: raw.game, ...parseGame(raw, '', directory, defaults) }];
+  } else {
+    if (!Array.isArray(raw.games) || !raw.games.length || raw.games.length > maxGames) {
+      throw new Error(`games は1〜${maxGames}件の配列で指定してください。`);
+    }
+    parsed = raw.games.map((entry, index) => {
+      const where = `games[${index}].`;
+      allowed(object(entry, `games[${index}]`), `games[${index}]`, ['id', ...gameFields]);
+      const id = entry.id ?? entry.game;
+      if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,23}$/.test(id) || reservedIds.includes(id)) {
+        throw new Error(`${where}id は半角の英小文字、数字、ハイフンで24文字以内にしてください（${reservedIds.join('、')} は使えません）。`);
+      }
+      return { id, ...parseGame(entry, where, directory, defaults) };
+    });
+    const repeated = parsed.find((entry, index) => parsed.findIndex(other => other.id === entry.id) !== index);
+    if (repeated) {
+      throw new Error(`games の id「${repeated.id}」が重複しています。同じ種類のゲームを複数入れるときは、それぞれに id を指定してください。`);
+    }
+  }
   return {
     directory,
-    imagePaths: { base: resolve(images.base, 'images.base'), rewards: rewards.map((value, index) => resolve(value, `images.rewards[${index}]`)) },
+    imagePaths: parsed.map(entry => entry.imagePaths),
     linkPreview: flag(raw.linkPreview, 'linkPreview', true),
     config: {
-      game,
+      title: single ? parsed[0].config.title : string(raw.title ?? 'ミニゲーム集', 'title'),
       theme,
-      enemyPack,
-      title: string(raw.title ?? games[game].name, 'title'),
-      settings: parsers[game](object(raw.settings ?? {}, 'settings')),
+      // A single game opens directly. Several games get a page to choose from and a page each.
+      menu: !single,
       ...(raw.author !== undefined && { author: parseAuthor(raw.author) }),
       ...(raw.links !== undefined && { links: parseLinks(raw.links) }),
-      ...(raw.shareText !== undefined && { shareText: string(raw.shareText, 'shareText') }),
       ...(flag(raw.sound, 'sound', true) === false && { sound: false }),
       consent: parseConsent(raw.consent),
       allowSave: flag(raw.allowSave, 'allowSave', false),
-      stages: rewards.length,
+      games: parsed.map(entry => ({ id: entry.id, ...entry.config })),
     },
     publicUrl: raw.url === undefined ? null : link(raw.url, 'url').replace(/\/*$/, '/'),
     credits: raw.credits === undefined ? null : string(raw.credits, 'credits'),

@@ -76,7 +76,7 @@ export async function generate(service, input, filename) {
   if (!Object.hasOwn(providers, service)) throw new Error('画像生成は novelai または pixai を指定してください。');
   const [envName, create] = providers[service];
   const key = process.env[envName];
-  if (!key) throw new Error(`${envName} をエージェントの実行環境に設定してください。`);
+  if (!key) throw new Error(`${envName} がありません。Sample.env.txt に書いて npm run game -- env を実行するか、実行環境に設定してください。`);
   const requestFile = await localWorkPath(input);
   const args = JSON.parse((await readFile(requestFile, 'utf8')).replace(/^\uFEFF/, ''));
   if (typeof args?.prompt !== 'string' || !args.prompt.trim()) throw new Error('画像生成用の prompt が必要です。');

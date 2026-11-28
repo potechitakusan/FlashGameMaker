@@ -54,7 +54,7 @@ h1, h2, p, figure { margin: 0; }
 /* A tiny pre-blurred copy of the illustration tints the page, so every game picks up its own colours. */
 .ambient {
   position: fixed; inset: -4%; z-index: -1; opacity: .62;
-  background: var(--background) url('./ambient.webp') center / cover no-repeat;
+  background: var(--background) var(--ambient-image, none) center / cover no-repeat;
 }
 .shell {
   display: flex; flex-direction: column;
@@ -177,7 +177,19 @@ h1, h2, p, figure { margin: 0; }
 .stage-chip b { font: 800 18px/1.1 var(--mono); }
 .stage-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--light-accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .stage-chip:disabled { border-style: dashed; }
-.save { display: grid; place-items: center; text-decoration: none; }
+.save, .link-button { display: grid; place-items: center; text-decoration: none; }
+.game-list { display: grid; gap: 10px; }
+.game-card {
+  display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 92px; padding: 8px 14px 8px 8px;
+  border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--card); box-shadow: var(--lift); text-decoration: none;
+}
+.game-card:active { transform: translateY(1px) scale(.985); }
+.game-card img { display: block; width: 76px; height: 76px; border-radius: calc(var(--radius) - 6px); object-fit: cover; background: var(--field); }
+.game-card-text { display: grid; gap: 2px; min-width: 0; }
+.game-card-text .micro { color: var(--accent); }
+.game-card-text strong { font-family: var(--display); font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; }
+.game-card-text small { color: var(--muted); font-size: 12px; }
+.game-card::after { content: '→'; color: var(--accent); font-size: 18px; font-weight: 800; }
 .no-save img { -webkit-touch-callout: none; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
 .credits { display: grid; gap: 8px; justify-items: center; padding-top: 4px; text-align: center; }
 .credit-author { display: grid; gap: 1px; font-size: 14px; }

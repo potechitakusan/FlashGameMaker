@@ -6,6 +6,7 @@ import { Uint8ArrayReader, Uint8ArrayWriter, ZipReader, ZipWriter } from '@zip.j
 import sharp from 'sharp';
 import { autoMask, build, maskPreview } from '../tools/build.mjs';
 import { readConfig, work } from '../tools/config.mjs';
+import { adoptEnv, filledSample, loadEnv } from '../tools/env.mjs';
 import { generate } from '../tools/providers.mjs';
 import { clearLines } from '../src/blocks.js';
 import { bounce, breakGoal } from '../src/breaker.js';
@@ -48,6 +49,27 @@ test('brick breaker rounds its goal up and reflects the ball off the side it str
   assert.equal(bounce({ x: 30, y: 47, vx: 50, vy: -90 }, 0, 0, 60, 40), null);
 });
 
+test('values written in Sample.env.txt move to .env, and the form is emptied again', async t => {
+  await mkdir(work, { recursive: true });
+  const directory = await mkdtemp(path.join(work, '.test-env-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 4 }));
+  const names = ['FGM_TEST_ID', 'FGM_TEST_TOKEN', 'FGM_TEST_KEPT', 'FGM_TEST_SHELL'];
+  t.after(() => names.forEach(name => { delete process.env[name]; }));
+  const sample = path.join(directory, 'Sample.env.txt');
+  await writeFile(sample, '\uFEFF# 説明\r\nFGM_TEST_ID=\r\nFGM_TEST_TOKEN= fixture value # 後ろのメモ\r\nFGM_TEST_SHELL=from-file\r\n');
+  await writeFile(path.join(directory, '.env'), 'FGM_TEST_KEPT=earlier\nFGM_TEST_TOKEN=old\n');
+  assert.deepEqual((await filledSample(directory)).sort(), ['FGM_TEST_SHELL', 'FGM_TEST_TOKEN']);
+  assert.deepEqual((await adoptEnv(directory)).sort(), ['FGM_TEST_SHELL', 'FGM_TEST_TOKEN']);
+  assert.equal(await readFile(sample, 'utf8'), '# 説明\r\nFGM_TEST_ID=\r\nFGM_TEST_TOKEN=\r\nFGM_TEST_SHELL=\r\n');
+  assert.deepEqual(await filledSample(directory), []);
+  await assert.rejects(adoptEnv(directory), /値が書かれていません/);
+  process.env.FGM_TEST_SHELL = 'from-shell';
+  await loadEnv(directory);
+  assert.deepEqual(names.map(name => process.env[name]), [undefined, 'fixture value', 'earlier', 'from-shell']);
+  // The form that ships with the kit never carries values.
+  assert.deepEqual(await filledSample(), []);
+});
+
 async function project(t) {
   await mkdir(work, { recursive: true });
   const directory = await mkdtemp(path.join(work, '.test-game-'));
@@ -72,44 +94,53 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
   const page = { title: '<月> & "星"', author: 'テスト作者', links: [{ label: '作品集', url: 'https://example.com/works' }], url: 'https://example.com/play' };
   for (const [game, settings] of Object.entries(samples)) {
     await save({ game, theme: 'ribbon', enemyPack: 'paper', settings, ...page });
-    if (game === 'territory') assert.equal(await maskPreview(file), path.join(directory, 'mask-preview.png'));
+    if (game === 'territory') assert.deepEqual(await maskPreview(file), [path.join(directory, 'mask-preview.png')]);
     const output = await build(file);
     const manifest = JSON.parse(await readFile(path.join(output, 'game.json')));
-    assert.equal(manifest.game, game);
+    const [entry] = manifest.games;
+    const [stage] = entry.stages;
+    assert.equal(manifest.games.length, 1);
+    assert.equal(manifest.menu, false);
+    assert.equal(entry.game, game);
+    assert.equal(entry.id, game);
     assert.equal(manifest.theme, 'ribbon');
-    assert.equal(manifest.enemyPack, 'paper');
+    assert.equal(entry.enemyPack, 'paper');
     const filenames = await readdir(output);
-    assert.deepEqual(filenames.filter(name => name.endsWith('.webp')), ['ambient.webp', 'base.webp']);
+    assert.deepEqual(await readdir(path.join(output, 'images')), [`${game}-ambient.webp`, `${game}-s1.webp`, `${game}-thumb.webp`]);
+    assert.equal(stage.base, `images/${game}-s1.webp`);
     assert.deepEqual(manifest.author, { name: 'テスト作者' });
     assert.equal(manifest.links[0].url, 'https://example.com/works');
     assert.equal(manifest.url, undefined);
     const html = await readFile(path.join(output, 'index.html'), 'utf8');
     assert.ok(html.includes('<title>&#60;月&#62; &#38; &#34;星&#34;</title>'));
     assert.ok(html.includes('content="https://example.com/play/card.jpg"'));
+    assert.ok(html.includes(`data-game="${game}"`) && html.includes('src="./app.js"'));
     assert.ok(!html.includes('{{'));
     assert.deepEqual(await sharp(path.join(output, 'card.jpg')).metadata().then(({ width, height }) => [width, height]), [1200, 630]);
-    assert.equal((await readdir(path.join(output, 'rewards'))).length, manifest.regions.length + 1);
-    assert.equal(manifest.stages, 1);
+    assert.equal((await readdir(path.join(output, 'rewards'))).length, stage.regions.length + 1);
+    assert.equal(entry.stageSelect, 'sequence');
     assert.deepEqual(manifest.consent, { text: 'ようこそ！', button: '同意してはじめる' });
     assert.equal(manifest.allowSave, false);
-    assert.match(manifest.key, /^[0-9a-f]{12}$/);
-    if (game === 'breaker') assert.equal(manifest.regions.length, 48);
+    assert.match(manifest.id, /^[0-9a-f]{12}$/);
+    assert.match(manifest.consentKey, /^[0-9a-f]{12}$/);
+    if (game === 'breaker') assert.equal(stage.regions.length, 48);
     if (game === 'shooter') {
-      assert.equal(manifest.regions.length, 48);
-      const boss = await readFile(path.join(output, 'enemies', 'boss.webp'));
+      assert.equal(stage.regions.length, 48);
+      const boss = await readFile(path.join(output, 'enemies', 'paper', 'boss.webp'));
       assert.deepEqual(boss, await readFile(new URL('../assets/enemies/paper/boss.webp', import.meta.url)));
     } else assert.ok(!filenames.includes('enemies'));
 
-    const archive = await readFile(path.join(output, 'rewards', 's1-full.zip'));
+    const sealId = `${game}-s1-full`;
+    const archive = await readFile(path.join(output, 'rewards', `${sealId}.zip`));
     const reader = new ZipReader(new Uint8ArrayReader(archive), { useWebWorkers: false });
-    const [entry] = await reader.getEntries();
-    assert.ok(entry.encrypted);
-    await assert.rejects(entry.getData(new Uint8ArrayWriter(), { password: 'invalid' }));
+    const [zipped] = await reader.getEntries();
+    assert.ok(zipped.encrypted);
+    await assert.rejects(zipped.getData(new Uint8ArrayWriter(), { password: 'invalid' }));
     const password = (await Promise.all([0, 1, 2].map(async index => {
       const data = await readFile(path.join(output, `seal-${index}.js`), 'utf8');
-      return JSON.parse(data.slice('export default '.length).trimEnd().slice(0, -1))['s1-full'][(index + 7) % 3];
+      return JSON.parse(data.slice('export default '.length).trimEnd().slice(0, -1))[sealId][(index + sealId.length) % 3];
     }))).join('');
-    const decoded = await entry.getData(new Uint8ArrayWriter(), { password, checkSignature: true });
+    const decoded = await zipped.getData(new Uint8ArrayWriter(), { password, checkSignature: true });
     assert.equal((await sharp(decoded).metadata()).format, 'webp');
     await reader.close();
   }
@@ -131,14 +162,93 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
     consent: '18歳以上の方のみ遊べます。', allowSave: true, linkPreview: false });
   const staged = await build(file);
   const stagedManifest = JSON.parse(await readFile(path.join(staged, 'game.json')));
-  assert.equal(stagedManifest.stages, 3);
+  assert.equal(stagedManifest.games[0].stages.length, 3);
   assert.equal(stagedManifest.consent.text, '18歳以上の方のみ遊べます。');
-  assert.notEqual(stagedManifest.key, JSON.parse(original).key);
-  assert.deepEqual((await readdir(path.join(staged, 'rewards'))).filter(name => name.endsWith('-full.zip')), ['s1-full.zip', 's2-full.zip', 's3-full.zip']);
+  // A rebuild keeps the distribution's ID. Only a changed consent text is asked again.
+  assert.equal(stagedManifest.id, JSON.parse(original).id);
+  assert.notEqual(stagedManifest.consentKey, JSON.parse(original).consentKey);
+  // Later steps of one changing picture start from the previous reward, which stays encrypted.
+  assert.deepEqual(stagedManifest.games[0].stages.map(stage => stage.base), ['images/blocks-s1.webp', undefined, undefined]);
+  assert.deepEqual(await readdir(path.join(staged, 'images')), ['blocks-ambient.webp', 'blocks-s1.webp', 'blocks-thumb.webp']);
+  assert.deepEqual((await readdir(path.join(staged, 'rewards'))).filter(name => name.endsWith('-full.zip')), ['blocks-s1-full.zip', 'blocks-s2-full.zip', 'blocks-s3-full.zip']);
   assert.equal((await readdir(path.join(staged, 'rewards'))).length, 9);
   assert.ok(!(await readdir(staged)).some(name => name === 'card.jpg' || name === 'icon.png'));
   assert.ok(!(await readFile(path.join(staged, 'index.html'), 'utf8')).includes('og:image'));
   await save({ game: 'blocks', images: { base: 'base.png', reward: 'reward.png', rewards: ['reward.png'] } });
+  await assert.rejects(readConfig(file), /どちらか一方/);
+});
+
+test('one distribution holds several games, each with its own stages, images, and difficulty', async t => {
+  const { directory, file, save } = await project(t);
+  await sharp({ create: { width: 104, height: 138, channels: 3, background: '#445566' } }).png().toFile(path.join(directory, 'tall.png'));
+  const mask = [[.1, .1], [.9, .1], [.8, .9], [.1, .8]];
+  const question = text => ({ text, choices: ['A', 'B'], answer: 0 });
+  const collection = {
+    images: undefined,
+    title: '夜の温室コレクション',
+    url: 'https://example.com/play',
+    shareText: '遊んでみてください',
+    games: [
+      { game: 'blocks', title: '月灯りのピース', stageSelect: 'free', settings: { lines: 2, speedMs: 900 }, stages: [
+        { base: 'base.png', reward: 'reward.png' },
+        { base: 'tall.png', reward: 'tall.png', settings: { lines: 4 } },
+      ] },
+      { id: 'border', game: 'territory', stages: [
+        { base: 'base.png', reward: 'reward.png', settings: { mask } },
+        { reward: 'base.png', settings: { mask, hazards: 4 } },
+      ] },
+      { game: 'quiz', settings: { questions: ['一', '二', '三', '四'].map(question), count: 2 }, stages: [
+        { base: 'base.png', reward: 'reward.png' },
+        { base: 'tall.png', reward: 'tall.png' },
+        { base: 'base.png', reward: 'reward.png', settings: { questions: [question('五')], count: 1 } },
+      ] },
+      { id: 'fleet', game: 'shooter', enemyPack: 'flat', images: { base: 'base.png', reward: 'reward.png' } },
+    ],
+  };
+  await save(collection);
+  assert.deepEqual(await maskPreview(file), ['mask-preview-border-1.png', 'mask-preview-border-2.png'].map(name => path.join(directory, name)));
+  assert.deepEqual(await maskPreview(file, { game: 'border', stage: 2 }), [path.join(directory, 'mask-preview-border-2.png')]);
+  await assert.rejects(maskPreview(file, { game: 'blocks' }), /合う陣取り/);
+  const output = await build(file);
+  const manifest = JSON.parse(await readFile(path.join(output, 'game.json')));
+  assert.equal(manifest.menu, true);
+  assert.equal(manifest.title, '夜の温室コレクション');
+  assert.deepEqual(manifest.games.map(game => game.id), ['blocks', 'border', 'quiz', 'fleet']);
+  const [blocks, border, quiz, fleet] = manifest.games;
+  assert.equal(blocks.stageSelect, 'free');
+  assert.deepEqual(blocks.stages.map(stage => [stage.settings.lines, stage.settings.speedMs, stage.regions.length]), [[2, 900, 2], [4, 900, 4]]);
+  // Each stage is sized from its own base image.
+  assert.ok(blocks.stages[0].width > blocks.stages[0].height && blocks.stages[1].width < blocks.stages[1].height);
+  assert.deepEqual(border.stages.map(stage => [stage.base, stage.settings.hazards]), [['images/border-s1.webp', 2], [undefined, 4]]);
+  assert.deepEqual(quiz.stages.map(stage => stage.settings.questions.map(entry => entry.text)), [['一', '二'], ['三', '四'], ['五']]);
+  assert.equal(fleet.shareText, '遊んでみてください');
+  assert.deepEqual(await readdir(path.join(output, 'enemies')), ['flat']);
+  const rewards = await readdir(path.join(output, 'rewards'));
+  assert.equal(rewards.filter(name => name.endsWith('-full.zip')).length, 8);
+  assert.ok(rewards.includes('blocks-s2-part-3.zip') && rewards.includes('fleet-s1-part-47.zip'));
+  // The top page lists the games, and each game has a page of its own to link to.
+  const top = await readFile(path.join(output, 'index.html'), 'utf8');
+  assert.ok(top.includes('data-game=""') && top.includes('<title>夜の温室コレクション</title>') && top.includes('src="./app.js"'));
+  for (const game of manifest.games) {
+    const html = await readFile(path.join(output, game.id, 'index.html'), 'utf8');
+    assert.ok(html.includes(`data-game="${game.id}"`) && html.includes('src="../app.js"') && html.includes('href="../icon.png"'));
+    assert.ok(html.includes(`content="https://example.com/play/${game.id}/card.jpg"`));
+    assert.ok(!html.includes('{{'));
+    assert.deepEqual(await sharp(path.join(output, game.id, 'card.jpg')).metadata().then(({ width, height }) => [width, height]), [1200, 630]);
+  }
+
+  const broken = async (change, pattern) => {
+    const games = structuredClone(collection.games);
+    change(games);
+    await save({ ...collection, games });
+    await assert.rejects(readConfig(file), pattern);
+  };
+  await broken(games => { games[1].stageSelect = 'free'; }, /全ステージに base/);
+  await broken(games => { games[3].game = 'blocks'; delete games[3].id; }, /重複/);
+  await broken(games => { games[0].stages[1].settings.lines = 0; }, /games\[0\]\.ステージ2: lines/);
+  await broken(games => { delete games[1].stages[0].base; }, /最初のステージ/);
+  await broken(games => { games[0].id = 'rewards'; }, /id は/);
+  await save({ ...collection, game: 'blocks' });
   await assert.rejects(readConfig(file), /どちらか一方/);
 });
 
@@ -147,7 +257,7 @@ test('the territory mask is drafted from the difference between the two images o
   const patch = await sharp({ create: { width: 46, height: 60, channels: 3, background: '#ffe14a' } }).png().toBuffer();
   await sharp(path.join(directory, 'base.png')).composite([{ input: patch, left: 60, top: 24 }]).png().toFile(path.join(directory, 'changed.png'));
   await save({ game: 'territory', images: { base: 'base.png', reward: 'changed.png' } });
-  assert.equal(await autoMask(file), path.join(directory, 'mask-preview.png'));
+  assert.deepEqual(await autoMask(file), [path.join(directory, 'mask-preview.png')]);
   const inside = mask => {
     const xs = mask.map(([x]) => x);
     const ys = mask.map(([, y]) => y);
@@ -167,6 +277,20 @@ test('the territory mask is drafted from the difference between the two images o
   await assert.rejects(autoMask(file, path.join(directory, 'base.png')), /透明/);
   await save({ game: 'territory', images: { base: 'base.png', reward: 'base.png' } });
   await assert.rejects(autoMask(file), /違いが小さく/);
+
+  // With per-stage images, each stage gets its own mask written into its own settings.
+  await save({ images: undefined, games: [{ game: 'territory', stages: [
+    { base: 'base.png', reward: 'changed.png' },
+    { base: 'changed.png', reward: 'base.png', settings: { lives: 5 } },
+  ] }] });
+  assert.equal((await autoMask(file)).length, 2);
+  const drafted = JSON.parse(await readFile(file, 'utf8')).games[0].stages;
+  assert.ok(drafted[0].settings.mask.length >= 4 && drafted[1].settings.mask.length >= 4);
+  assert.equal(drafted[1].settings.lives, 5);
+  await assert.rejects(autoMask(file, path.join(directory, 'cutout.png')), /1つ指定/);
+  assert.deepEqual(await autoMask(file, path.join(directory, 'cutout.png'), { stage: 2 }), [path.join(directory, 'mask-preview-territory-2.png')]);
+  const [, cut] = JSON.parse(await readFile(file, 'utf8')).games[0].stages;
+  assert.ok(Math.abs(inside(cut.settings.mask)[1] - 40 / 138) < .04);
 });
 
 test('image providers accept their documented response formats and write local WebP output', async t => {

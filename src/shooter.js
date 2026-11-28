@@ -16,7 +16,7 @@ export function mount({ config, area, status, signal, palette, isRunning, makeGa
   const roleNames = Object.fromEntries(Object.keys(sizes).map((role, index) => [role, enemyPacks[enemyPack].names[index]]));
   const sprites = Object.fromEntries(Object.keys(sizes).map(role => {
     const sprite = new Image();
-    sprite.src = `./enemies/${role}.webp`;
+    sprite.src = new URL(`./enemies/${enemyPack}/${role}.webp`, import.meta.url).href;
     return [role, sprite];
   }));
   const layout = el('div', 'shooter-layout');
