@@ -12,6 +12,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
   const { theme, author, links = [], consent, id, consentKey } = manifest;
   // The page names its game. The top page of a distribution with several games names none and lists them.
   const game = manifest.games.find(entry => entry.id === document.documentElement.dataset.game) ?? (manifest.menu ? null : manifest.games[0]);
+  const illustrationCopyright = game?.illustrationCopyright;
   const description = game ? games[game.game] : { name: 'ゲーム選択', english: 'GAME SELECT', icon: '☰', rules: '' };
   const title = game ? game.title : manifest.title;
   const stages = game?.stages ?? [];
@@ -93,7 +94,9 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
   const viewerImage = el('img');
   const viewerClose = button('top-action viewer-close', '×');
   viewerClose.setAttribute('aria-label', '拡大表示を閉じる');
-  viewer.append(viewerImage, viewerClose, consentLink());
+  viewer.append(viewerImage);
+  if (illustrationCopyright) viewer.append(el('p', 'illustration-copyright viewer-copyright', illustrationCopyright));
+  viewer.append(viewerClose, consentLink());
   viewer.addEventListener('click', event => { if (!event.defaultPrevented) viewer.close(); });
   function zoom(image) {
     viewerImage.src = image.src;
@@ -187,6 +190,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     zoomButton.setAttribute('aria-label', '画像を拡大');
     frame.append(image, zoomButton);
     figure.append(frame);
+    if (illustrationCopyright) figure.append(el('figcaption', 'illustration-copyright', illustrationCopyright));
     return { figure, frame, image, zoomButton, show: value => { shown = value; } };
   }
 

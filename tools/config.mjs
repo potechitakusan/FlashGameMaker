@@ -183,8 +183,8 @@ const parsers = { blocks: parseBlocks, territory: parseTerritory, shooter: parse
 const stageSelects = { sequence: true, free: true };
 // Folder names the build uses beside the per-game pages.
 const reservedIds = ['rewards', 'enemies', 'images'];
-const sharedFields = ['title', 'theme', 'enemyPack', 'credits', 'author', 'links', 'shareText', 'url', 'sound', 'consent', 'allowSave', 'linkPreview'];
-const gameFields = ['game', 'title', 'enemyPack', 'images', 'stages', 'stageSelect', 'settings', 'shareText'];
+const sharedFields = ['title', 'theme', 'enemyPack', 'credits', 'author', 'links', 'illustrationCopyright', 'shareText', 'url', 'sound', 'consent', 'allowSave', 'linkPreview'];
+const gameFields = ['game', 'title', 'enemyPack', 'images', 'stages', 'stageSelect', 'settings', 'illustrationCopyright', 'shareText'];
 
 // One entry per stage of the raw JSON: where its images are and which object holds its own settings.
 // `images` is the short form for one picture that changes step by step; its stages share the game's settings.
@@ -246,12 +246,15 @@ function parseGame(raw, where, directory, defaults) {
   }
   const shared = object(raw.settings ?? {}, `${where}settings`);
   const shareText = raw.shareText ?? defaults.shareText;
+  const illustrationCopyright = raw.illustrationCopyright === undefined ? defaults.illustrationCopyright
+    : string(raw.illustrationCopyright, `${where}illustrationCopyright`);
   return {
     imagePaths: stages.map(({ base, reward }) => ({ base, reward })),
     config: {
       game,
       title: string(raw.title ?? games[game].name, `${where}title`),
       enemyPack: pick(raw.enemyPack ?? defaults.enemyPack, `${where}enemyPack`, enemyPacks),
+      ...(illustrationCopyright !== undefined && { illustrationCopyright }),
       ...(shareText !== undefined && { shareText: string(shareText, `${where}shareText`) }),
       stageSelect,
       stages: stages.map((stage, index) => {
@@ -280,7 +283,11 @@ export async function readConfig(filename) {
   const single = raw.game !== undefined;
   allowed(raw, '設定', single ? [...sharedFields, ...gameFields] : [...sharedFields, 'games']);
   const theme = pick(raw.theme ?? 'tide', 'theme', themes);
-  const defaults = { enemyPack: pick(raw.enemyPack ?? theme, 'enemyPack', enemyPacks), shareText: raw.shareText };
+  const defaults = {
+    enemyPack: pick(raw.enemyPack ?? theme, 'enemyPack', enemyPacks),
+    shareText: raw.shareText,
+    illustrationCopyright: raw.illustrationCopyright === undefined ? undefined : string(raw.illustrationCopyright, 'illustrationCopyright'),
+  };
   let parsed;
   if (single) {
     parsed = [{ id: raw.game, ...parseGame(raw, '', directory, defaults) }];

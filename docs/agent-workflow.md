@@ -48,6 +48,7 @@ npm run game -- serve work/<id>/dist
 | `credits` | 開発者の素材やコードに関する表示。Cloudflare版では `dist/CREDITS.txt`、ダウンロード版ではHTML内のライセンス欄に収録。 |
 | `author` | 作者名。文字列、または `{ "name": "…", "url": "https://…" }`。開始画面と結果画面に表示。 |
 | `links` | `{ "label": "…", "url": "https://…" }` を4件まで。作品集やSNSへのリンクとして作者名の下に表示。 |
+| `illustrationCopyright` | イラストの著作権表示。例は `"イラスト © 2026 活動名"`。開始・結果画面の画像の下と拡大画面に表示。開発者が指定した権利者名と文面を使う。 |
 | `shareText` | クリア後に共有ボタンで送る文。省略すると「「タイトル」をクリアしました！」。 |
 | `url` | 公開先のURL（配布のトップ）。指定するとリンクプレビュー画像を絶対URLで書き出す。 |
 | `sound` | `false` で効果音とその切り替えボタンをなくす。既定は効果音あり。 |
@@ -137,7 +138,7 @@ npm run game -- serve work/<id>/dist
 }
 ```
 
-`games` には1〜8件のゲームを並べます。各ゲームには `game`、`title`、`images` か `stages`、`stageSelect`、`settings`、`enemyPack`、`shareText` を書けます。`theme`、`author`、`links`、`consent`、`allowSave`、`sound`、`linkPreview`、`url`、`credits` は配布全体で1つです。`enemyPack` と `shareText` を配布全体に書くと、各ゲームの既定値になります。
+`games` には1〜8件のゲームを並べます。各ゲームには `game`、`title`、`images` か `stages`、`stageSelect`、`settings`、`enemyPack`、`illustrationCopyright`、`shareText` を書けます。`theme`、`author`、`links`、`consent`、`allowSave`、`sound`、`linkPreview`、`url`、`credits` は配布全体で1つです。`enemyPack`、`illustrationCopyright`、`shareText` を配布全体に書くと、各ゲームの既定値になります。
 
 - **ゲームの `id`**　直リンクのフォルダ名と進み具合の記録に使います。半角の英小文字、数字、ハイフンで24文字以内です。省略するとゲーム種別のIDです。同じ種類のゲームを2つ以上入れるときは、それぞれに別の `id` を付けます。`rewards`、`enemies`、`images` は使えません。公開後に `id` を変えると、そのゲームのURLが変わり、プレイヤーの進み具合も引き継がれません。
 - **複数ゲームの入口**　Cloudflare版の `dist/index.html` は、各ゲームの絵、タイトル、ステージ数、クリアしたステージ数を並べます。ダウンロード版は `download/game-<id>.html` がゲームごとの入口です。

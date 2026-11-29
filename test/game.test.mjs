@@ -298,6 +298,7 @@ test('one distribution holds several games, each with its own stages, images, an
   const collection = {
     images: undefined,
     title: '夜の温室コレクション',
+    illustrationCopyright: 'イラスト © 2026 共通表示例',
     url: 'https://example.com/play',
     shareText: '遊んでみてください',
     games: [
@@ -314,7 +315,8 @@ test('one distribution holds several games, each with its own stages, images, an
         { base: 'tall.png', reward: 'tall.png' },
         { base: 'base.png', reward: 'reward.png', settings: { questions: [question('五')], count: 1 } },
       ] },
-      { id: 'fleet', game: 'shooter', enemyPack: 'flat', images: { base: 'base.png', reward: 'reward.png' } },
+      { id: 'fleet', game: 'shooter', enemyPack: 'flat', illustrationCopyright: 'イラスト © 2026 ゲーム別表示例',
+        images: { base: 'base.png', reward: 'reward.png' } },
     ],
   };
   await save(collection);
@@ -327,6 +329,8 @@ test('one distribution holds several games, each with its own stages, images, an
   assert.equal(manifest.title, '夜の温室コレクション');
   assert.deepEqual(manifest.games.map(game => game.id), ['blocks', 'border', 'quiz', 'fleet']);
   const [blocks, border, quiz, fleet] = manifest.games;
+  assert.equal(blocks.illustrationCopyright, collection.illustrationCopyright);
+  assert.equal(fleet.illustrationCopyright, collection.games[3].illustrationCopyright);
   assert.equal(blocks.stageSelect, 'free');
   assert.deepEqual(blocks.stages.map(stage => [stage.settings.lines, stage.settings.speedMs, stage.regions.length]), [[2, 900, 2], [4, 900, 4]]);
   // Each stage is sized from its own base image.
@@ -360,6 +364,7 @@ test('one distribution holds several games, each with its own stages, images, an
   await broken(games => { games[0].stages[1].settings.lines = 0; }, /games\[0\]\.ステージ2: lines/);
   await broken(games => { delete games[1].stages[0].base; }, /最初のステージ/);
   await broken(games => { games[0].id = 'rewards'; }, /id は/);
+  await broken(games => { games[0].illustrationCopyright = ''; }, /games\[0\]\.illustrationCopyright/);
   await save({ ...collection, game: 'blocks' });
   await assert.rejects(readConfig(file), /どちらか一方/);
 });
@@ -367,9 +372,10 @@ test('one distribution holds several games, each with its own stages, images, an
 test('offline builds produce isolated single HTML files without modifying Cloudflare output', async t => {
   const { directory, file, save } = await project(t);
   const title = '</script><img src=x> お試し';
+  const illustrationCopyright = 'イラスト © ' + title;
   const question = { text: title, choices: ['A', 'B', 'C'], answer: 0, imageRegion: [.1, .2, .3, .4] };
   const games = [
-    { id: 'exam', game: 'quiz', title, images: { base: 'base.png', rewards: Array(10).fill('reward.png') },
+    { id: 'exam', game: 'quiz', title, illustrationCopyright, images: { base: 'base.png', rewards: Array(10).fill('reward.png') },
       settings: { count: 1, questions: [question, ...Array.from({ length: 4 }, (_, index) => ({ ...question, text: `追加問題${index + 1}` }))] } },
     { id: 'fleet', game: 'shooter', enemyPack: 'flat', settings: { highlightTiles: [1, 2, 2] }, images: { base: 'base.png', reward: 'reward.png' } },
     { id: 'border', game: 'territory', enemyPack: 'paper', images: { base: 'base.png', reward: 'reward.png' },
@@ -392,6 +398,7 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
   const quiz = await get('exam');
   assert.equal(quiz.manifest.menu, false);
   assert.equal(quiz.manifest.games.length, 1);
+  assert.equal(quiz.manifest.games[0].illustrationCopyright, illustrationCopyright);
   assert.equal(quiz.manifest.games[0].stages.length, 10);
   assert.equal(quiz.manifest.games[0].stages[0].settings.questions.length, 5);
   assert.equal(quiz.manifest.games[0].stages[0].settings.questions[0].text, title);
@@ -410,6 +417,7 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
     await reader.close();
   }
   const shooter = await get('fleet');
+  assert.equal(shooter.manifest.games[0].illustrationCopyright, undefined);
   assert.deepEqual(shooter.manifest.games[0].stages[0].settings.highlightTiles, [1, 2]);
   assert.equal(Object.keys(shooter.archives).length, 49);
   assert.ok(shooter.assets['enemies/flat/boss.webp']);
