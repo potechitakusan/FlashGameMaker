@@ -130,13 +130,14 @@ function parseQuiz(value) {
 }
 
 function parseBreaker(value) {
-  allowed(value, 'settings', ['targetPercent', 'lives', 'ballSpeed', 'toughRows', 'paddleWidth', 'highlightTiles']);
+  allowed(value, 'settings', ['targetPercent', 'lives', 'ballSpeed', 'toughRows', 'paddleWidth', 'paddleSide', 'highlightTiles']);
   return {
     targetPercent: number(value.targetPercent ?? 80, 'targetPercent', 10, 100),
     lives: number(value.lives ?? 3, 'lives', 1, 9),
     ballSpeed: number(value.ballSpeed ?? 250, 'ballSpeed', 120, 480),
     toughRows: number(value.toughRows ?? 2, 'toughRows', 0, 8),
     paddleWidth: number(value.paddleWidth ?? 78, 'paddleWidth', 40, 160),
+    paddleSide: pick(value.paddleSide ?? 'bottom', 'paddleSide', { bottom: true, top: true }),
     highlightTiles: highlights(value.highlightTiles),
   };
 }

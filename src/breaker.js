@@ -26,13 +26,19 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
   const { settings } = config;
   const picture = Math.round(width * config.height / config.width);
   const height = picture + margin;
+  const paddleOnTop = settings.paddleSide === 'top';
+  const pictureTop = paddleOnTop ? margin : 0;
+  // Play uses one coordinate system. Only the board and its moving objects are reflected when drawn.
+  const viewY = (y, size = 0) => paddleOnTop ? height - y - size : y;
+  const labelY = (baseline, ascent) => viewY(baseline) + (paddleOnTop ? ascent : 0);
   const density = 2;
   const { card, canvas, ctx } = boardCard('breaker-board', width * density, height * density, 'イラストブロック崩しの盤面', 'BRICK FIELD', 'なぞって移動');
   ctx.scale(density, density);
   const controls = el('div', 'play-controls');
   const notice = el('p', 'hint play-notice');
   notice.setAttribute('role', 'status');
-  controls.append(el('p', 'hint', '盤面をなぞってバーを動かし、指を離すとボールを発射'), notice);
+  controls.append(el('p', 'hint', paddleOnTop ? '盤面をなぞって上のバーを動かし、指を離すとボールを下へ発射'
+    : '盤面をなぞってバーを動かし、指を離すとボールを発射'), notice);
   area.append(card, controls);
   const stats = statRow(status, ['破壊率', '目標', '残り回数']);
   const base = new Image();
@@ -117,8 +123,10 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
 
   function strike(index, ball, strong = false) {
     if (!bricks[index]) return;
-    const x = (index % tileColumns + .5) * cellWidth;
-    const y = (Math.floor(index / tileColumns) + .5) * cellHeight;
+    const column = index % tileColumns;
+    const row = Math.floor(index / tileColumns);
+    const x = (column + .5) * cellWidth;
+    const y = (row + .5) * cellHeight;
     bricks[index] = Math.max(0, bricks[index] - (strong ? 2 : 1));
     if (bricks[index]) { sfx('hit'); return; }
     broken++;
@@ -131,7 +139,9 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
     lastBreak = elapsed;
     combo = Math.max(combo, streak);
     sfx('reveal', streak);
-    if (!highlights.has(index)) void reveal(index);
+    // Reward tiles are numbered from the top of the illustration in either layout.
+    const tile = (paddleOnTop ? tileRows - 1 - row : row) * tileColumns + column;
+    if (!highlights.has(tile)) void reveal(tile);
     const kind = specials.get(index);
     if (kind === 'split' && balls.length + refills.length < 3) {
       const vx = ball.vx > 0 ? -Math.max(78, ball.vx) : Math.max(78, -ball.vx);
@@ -141,7 +151,6 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
       wideUntil = elapsed + 8;
       announce('バーが拡大');
     } else if (kind === 'burst') {
-      const column = index % tileColumns;
       const neighbors = [index - tileColumns, index + tileColumns, ...(column ? [index - 1] : []), ...(column < tileColumns - 1 ? [index + 1] : [])];
       announce('爆弾・周囲のブロックを破壊');
       for (const neighbor of neighbors) strike(neighbor, ball, true);
@@ -259,26 +268,29 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
   function draw() {
     ctx.fillStyle = palette.field;
     ctx.fillRect(0, 0, width, height);
-    if (base.complete && base.naturalWidth) ctx.drawImage(base, 0, 0, width, picture);
-    const scale = width / config.width;
+    if (base.complete && base.naturalWidth) ctx.drawImage(base, 0, pictureTop, width, picture);
+    const scaleX = width / config.width;
+    const scaleY = picture / config.height;
     tiles.forEach((tile, index) => {
       if (!tile.image.complete || !tile.image.naturalWidth) return;
       const { left, top, width: w, height: h } = config.regions[index];
-      ctx.drawImage(tile.image, left * scale, top * scale, w * scale, h * scale);
+      const x = left * scaleX;
+      const y = pictureTop + top * scaleY;
+      ctx.drawImage(tile.image, x, y, w * scaleX, h * scaleY);
       const fresh = 1 - (elapsed - tile.since) / .4;
       if (fresh <= 0) return;
       ctx.fillStyle = palette['field-text'];
       ctx.globalAlpha = fresh * .8;
-      ctx.fillRect(left * scale, top * scale, w * scale, h * scale);
+      ctx.fillRect(x, y, w * scaleX, h * scaleY);
       ctx.globalAlpha = 1;
     });
     bricks.forEach((hp, index) => {
       if (!hp) return;
       const row = Math.floor(index / tileColumns);
       const x = index % tileColumns * cellWidth + 1.5;
-      const y = row * cellHeight + 1.5;
       const w = cellWidth - 3;
       const h = cellHeight - 3;
+      const y = viewY(row * cellHeight + 1.5, h);
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, 6);
       // Smoked glass: the base image stays readable underneath, and a cleared tile looks bright beside it.
@@ -322,27 +334,27 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
     ctx.globalAlpha = .5;
     ctx.setLineDash([3, 5]);
     ctx.beginPath();
-    ctx.moveTo(0, picture + .5);
-    ctx.lineTo(width, picture + .5);
+    ctx.moveTo(0, viewY(picture + .5));
+    ctx.lineTo(width, viewY(picture + .5));
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
     ctx.fillStyle = palette['field-text'];
     for (const { x, y, ttl } of particles) {
       ctx.globalAlpha = Math.min(1, ttl * 3);
-      ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+      ctx.fillRect(x - 1.5, viewY(y - 1.5, 3), 3, 3);
     }
     ctx.globalAlpha = 1;
     ctx.shadowColor = palette.signal;
     ctx.shadowBlur = 12;
     ctx.fillStyle = palette.signal;
     ctx.beginPath();
-    ctx.roundRect(paddle.x - paddle.width / 2, paddle.y, paddle.width, 11, 5.5);
+    ctx.roundRect(paddle.x - paddle.width / 2, viewY(paddle.y, 11), paddle.width, 11, 5.5);
     ctx.fill();
     for (const ball of balls) {
       ctx.fillStyle = fever || ball.strong ? palette.signal : palette['field-text'];
       ctx.beginPath();
-      ctx.arc(ball.x, ball.y, radius, 0, Math.PI * 2);
+      ctx.arc(ball.x, viewY(ball.y), radius, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.shadowBlur = 0;
@@ -350,13 +362,13 @@ export function mount({ config, area, status, signal, palette, isRunning, baseUr
       ctx.font = '700 11px ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.globalAlpha = .6 + .4 * Math.sin(elapsed * 5);
-      ctx.fillText('TAP TO LAUNCH', width / 2, paddle.y - 26);
+      ctx.fillText('TAP TO LAUNCH', width / 2, labelY(paddle.y - 26, 8));
       ctx.globalAlpha = 1;
     } else if (refills.length) {
       ctx.font = '700 12px system-ui';
       ctx.textAlign = 'center';
       ctx.fillStyle = palette['field-text'];
-      ctx.fillText(`ボール補充まで ${Math.ceil(refills[0] - elapsed)} 秒`, width / 2, paddle.y + 24);
+      ctx.fillText(`ボール補充まで ${Math.ceil(refills[0] - elapsed)} 秒`, width / 2, labelY(paddle.y + 24, 9));
     }
   }
 

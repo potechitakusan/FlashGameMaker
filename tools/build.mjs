@@ -205,7 +205,9 @@ export async function build(filename, { warn = () => {}, offline = false } = {})
         sealed.push({ prefix, reward: image.reward, regions });
         const base = image.base && `images/${prefix}.webp`;
         if (base) files.push(() => writeFile(path.join(staging, base), image.base));
-        return { width: image.width, height: image.height, ...(base && { base }), regions, settings };
+        // The ordered question bank defines the meaning of each stored answer number.
+        const quizBank = game.game === 'quiz' && createHash('sha256').update(JSON.stringify(settings.questions)).digest('hex').slice(0, 16);
+        return { width: image.width, height: image.height, ...(base && { base }), regions, settings, ...(quizBank && { quizBank }) };
       });
       const first = images.stages[0].base;
       files.push(

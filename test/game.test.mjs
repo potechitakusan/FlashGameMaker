@@ -10,12 +10,27 @@ import { adoptEnv, filledSample, loadEnv } from '../tools/env.mjs';
 import { generate } from '../tools/providers.mjs';
 import { clearLines, softLanding } from '../src/blocks.js';
 import { bounce, breakGoal } from '../src/breaker.js';
+import { consentTextParts } from '../src/game-ui.js';
 import { dealJigsaw } from '../src/jigsaw.js';
-import { pickQuestions, quizWon } from '../src/quiz.js';
+import { pickQuestions, quizProgress, quizWon } from '../src/quiz.js';
 import { tileCap } from '../src/shooter.js';
 import { bossPattern, formations, makeEnemy, placeEnemy, shieldClosed } from '../src/shooter-patterns.js';
 import { earnedStars, roundSettings } from '../src/round-rules.js';
 import { aimBeam, beamTouches, closeTrail, launchBarrier, makeBoard } from '../src/territory-model.js';
+
+test('consent text links bare URLs and titles while preserving punctuation and untrusted text', () => {
+  const text = 'ご確認ください。\n[利用規約](https://example.com/rules_(jp)?a=1&b=2)\n' +
+    '詳細（https://example.org/about）。英語(http://example.net/path).\n' +
+    String.raw`[ページタイトル]\(https\://example.com)` + '\n[無効](javascript:alert(1)) <img src=x>';
+  assert.deepEqual(consentTextParts(text), [
+    'ご確認ください。\n', { label: '利用規約', href: 'https://example.com/rules_(jp)?a=1&b=2' },
+    '\n詳細（', { label: 'https://example.org/about', href: 'https://example.org/about' },
+    '）。英語(', { label: 'http://example.net/path', href: 'http://example.net/path' },
+    ').\n', { label: 'ページタイトル', href: 'https://example.com/' },
+    '\n[無効](javascript:alert(1)) <img src=x>',
+  ]);
+  assert.deepEqual(consentTextParts('ようこそ！\n続けますか？'), ['ようこそ！\n続けますか？']);
+});
 
 test('lines cleared in the same move are counted together', () => {
   const result = clearLines([[0, 0, 0], [1, 0, 2], [1, 1, 2], [2, 3, 1]], 3);
@@ -117,7 +132,7 @@ test('quiz draws unique questions and reorders choices without changing their co
   }));
   const original = structuredClone(questions);
   const settings = { questions, count: 4 };
-  assert.deepEqual(pickQuestions(settings, () => .99), questions.slice(0, 4));
+  assert.deepEqual(pickQuestions(settings, () => .99), questions.slice(0, 4).map((question, number) => ({ ...question, number })));
   const draw = pickQuestions(settings, () => 0);
   assert.deepEqual(draw.map(question => question.text), questions.slice(1, 5).map(question => question.text));
   for (const [index, question] of draw.entries()) {
@@ -128,6 +143,31 @@ test('quiz draws unique questions and reorders choices without changing their co
     assert.deepEqual(question.imageRegion, source.imageRegion);
   }
   assert.deepEqual(questions, original);
+});
+
+test('quiz remembers correctly answered numbers, draws only unanswered questions, and clears at 80 percent', () => {
+  const values = new Map();
+  const store = { read: key => values.get(key), write: (key, value) => values.set(key, value), remove: key => values.delete(key) };
+  const questions = Array.from({ length: 6 }, (_, number) => ({ text: String(number), choices: ['A', 'B'], answer: 0 }));
+  const progress = quizProgress(questions.length, store);
+  for (const number of [0, 1, 2, 2, 3]) progress.remember(number);
+  const replay = quizProgress(questions.length, store);
+  assert.deepEqual([...replay.answered()], [0, 1, 2, 3]);
+  assert.deepEqual(pickQuestions({ questions, count: 4, answered: replay.answered() }, () => .99).map(question => question.number), [4, 5]);
+  replay.remember(4);
+  assert.equal(values.size, 0);
+  replay.remember(5);
+  assert.deepEqual([...progress.answered()], [5]);
+});
+
+test('quiz can store answer numbers across multiple cookie-sized parts', () => {
+  const values = new Map();
+  const store = { read: key => values.get(key), write: (key, value) => values.set(key, value), remove: key => values.delete(key) };
+  const progress = quizProgress(30000, store);
+  for (const number of [1, 11999, 12000, 29999]) progress.remember(number);
+  assert.equal(values.size, 3);
+  assert.ok([...values.values()].every(value => value.length <= 2000));
+  assert.deepEqual([...progress.answered()], [1, 11999, 12000, 29999]);
 });
 
 test('jigsaw rerolls the target and choice set while preserving one answer and two removable decoys', () => {
@@ -229,6 +269,7 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
     assert.match(manifest.id, /^[0-9a-f]{12}$/);
     assert.match(manifest.consentKey, /^[0-9a-f]{12}$/);
     if (['territory', 'shooter', 'breaker'].includes(game)) assert.equal(stage.regions.length, 48);
+    if (game === 'breaker') assert.equal(stage.settings.paddleSide, 'bottom');
     if (game === 'jigsaw') {
       const tileWidth = stage.width / 4;
       const tileHeight = stage.height / 6;
@@ -264,6 +305,8 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
   await assert.rejects(readConfig(file), /questions/);
   await save({ game: 'breaker', links: [{ label: '危険なリンク', url: 'javascript:alert(1)' }] });
   await assert.rejects(readConfig(file), /https/);
+  await save({ game: 'breaker', settings: { paddleSide: 'left' } });
+  await assert.rejects(readConfig(file), /paddleSide/);
   const warnings = [];
   await sharp({ create: { width: 104, height: 138, channels: 3, background: '#445566' } }).png().toFile(path.join(directory, 'tall.png'));
   await save({ game: 'breaker', images: { base: 'base.png', reward: 'tall.png' } });
@@ -337,6 +380,8 @@ test('one distribution holds several games, each with its own stages, images, an
   assert.ok(blocks.stages[0].width > blocks.stages[0].height && blocks.stages[1].width < blocks.stages[1].height);
   assert.deepEqual(border.stages.map(stage => [stage.base, stage.settings.hazards]), [['images/border-s1.webp', 2], [undefined, 4]]);
   assert.deepEqual(quiz.stages.map(stage => stage.settings.questions.map(entry => entry.text)), [['一', '二', '三', '四'], ['一', '二', '三', '四'], ['五']]);
+  assert.equal(quiz.stages[0].quizBank, quiz.stages[1].quizBank);
+  assert.notEqual(quiz.stages[0].quizBank, quiz.stages[2].quizBank);
   assert.equal(fleet.shareText, '遊んでみてください');
   assert.deepEqual((await readdir(path.join(output, 'enemies'))).sort(), ['flat', 'tide']);
   const rewards = await readdir(path.join(output, 'rewards'));
@@ -381,13 +426,14 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
     { id: 'border', game: 'territory', enemyPack: 'paper', images: { base: 'base.png', reward: 'reward.png' },
       settings: { mask: [[.1, .1], [.9, .1], [.9, .9], [.1, .9]] } },
     { game: 'jigsaw', images: { base: 'base.png', reward: 'reward.png' } },
+    { id: 'breaker-top', game: 'breaker', settings: { paddleSide: 'top' }, images: { base: 'base.png', reward: 'reward.png' } },
   ];
   await save({ images: undefined, games });
   const online = await build(file);
   const before = await readFile(path.join(online, 'game.json'), 'utf8');
   const offline = await build(file, { offline: true });
   assert.equal(offline, path.join(directory, 'download'));
-  assert.deepEqual((await readdir(offline)).sort(), ['game-border.html', 'game-exam.html', 'game-fleet.html', 'game-jigsaw.html']);
+  assert.deepEqual((await readdir(offline)).sort(), ['game-border.html', 'game-breaker-top.html', 'game-exam.html', 'game-fleet.html', 'game-jigsaw.html']);
   assert.equal(await readFile(path.join(online, 'game.json'), 'utf8'), before);
   const get = async name => {
     const html = await readFile(path.join(offline, `game-${name}.html`), 'utf8');
@@ -430,6 +476,9 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
   assert.equal(jigsaw.manifest.games[0].title, 'スピードジグソー');
   assert.equal(Object.keys(jigsaw.archives).length, 25);
   assert.ok(jigsaw.archives['jigsaw-s1-part-23']);
+  const upsideDown = await get('breaker-top');
+  assert.equal(upsideDown.manifest.games[0].stages[0].settings.paddleSide, 'top');
+  assert.equal(Object.keys(upsideDown.archives).length, 49);
   games[0].images.rewards.push('reward.png');
   await save({ images: undefined, games });
   await assert.rejects(build(file, { offline: true }), /1〜10枚/);

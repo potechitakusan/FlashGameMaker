@@ -3,6 +3,49 @@ import { isMuted, setMuted, sfx } from './sound.js';
 import { button, el, getPalette } from './ui.js';
 import { earnedStars, roundSettings } from './round-rules.js';
 
+function externalLink(className, text, href) {
+  const link = el('a', className, text);
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+// Keep punctuation that follows a bare URL in the surrounding consent text.
+function bareUrl(token) {
+  let parentheses = 0;
+  let brackets = 0;
+  let end = 0;
+  for (; end < token.length; end++) {
+    const char = token[end];
+    if (char === '(') parentheses++;
+    if (char === '[') brackets++;
+    if (char === ')') parentheses--;
+    if (char === ']') brackets--;
+    if (parentheses < 0 || brackets < 0) break;
+  }
+  return token.slice(0, end).replace(/[.,;:!?]+$/, '');
+}
+
+export function consentTextParts(text) {
+  const pattern = /\[([^\[\]\r\n]+)\]\\?\(((?:[^\s()<>]|\([^\s()<>]*\))+)\)|\bhttps?\\?:\/\/[^\s<>"'\x60、。！？「」『』（）〈〉《》【】]+/giu;
+  const parts = [];
+  let start = 0;
+  for (const match of text.matchAll(pattern)) {
+    const [token, label, target] = match;
+    const source = target ?? bareUrl(token);
+    const url = source.replace(/^(https?)\\:/i, '$1:');
+    if (!/^https?:\/\//i.test(url) || (label !== undefined && !label.trim())) continue;
+    try {
+      const href = new URL(url).href;
+      parts.push(text.slice(start, match.index), { label: label?.trim() ?? url, href });
+      start = match.index + (target === undefined ? source.length : token.length);
+    } catch { /* An invalid address stays as plain text. */ }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
 // localhost and bare IP addresses are shared by every game a player runs on their own machine or network.
 function isLocalHost(host) {
   return !host || host === 'localhost' || host.endsWith('.localhost') || host.includes(':') || /^[\d.]+$/.test(host);
@@ -196,24 +239,17 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
 
   function credits() {
     const safe = url => typeof url === 'string' && /^https?:\/\//.test(url);
-    const anchor = (className, text, url) => {
-      const link = el('a', className, text);
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      return link;
-    };
     const entries = links.filter(link => safe(link.url));
     if (!author && !entries.length) return null;
     const footer = el('footer', 'credits');
     if (author) {
       const line = el('p', 'credit-author');
-      line.append(el('span', 'micro', 'CREATED BY'), safe(author.url) ? anchor('', author.name, author.url) : el('strong', '', author.name));
+      line.append(el('span', 'micro', 'CREATED BY'), safe(author.url) ? externalLink('', author.name, author.url) : el('strong', '', author.name));
       footer.append(line);
     }
     if (entries.length) {
       const row = el('div', 'credit-links');
-      row.append(...entries.map(link => anchor('link-chip', link.label, link.url)));
+      row.append(...entries.map(link => externalLink('link-chip', link.label, link.url)));
       footer.append(row);
     }
     return footer;
@@ -268,9 +304,13 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     box.id = 'consent';
     const heading = el('h1', '', title);
     heading.tabIndex = -1;
+    const message = el('p', 'consent-text');
+    for (const part of consentTextParts(consent.text)) {
+      message.append(typeof part === 'string' ? part : externalLink('', part.label, part.href));
+    }
     const note = el('p', 'hint');
     note.setAttribute('role', 'status');
-    box.append(el('span', 'eyebrow', 'BEFORE YOU PLAY'), heading, el('p', 'consent-text', consent.text),
+    box.append(el('span', 'eyebrow', 'BEFORE YOU PLAY'), heading, message,
       button('primary', consent.button, () => {
         writeValue(consentCookie, '1', consentPath);
         sfx('tap');
@@ -384,8 +424,15 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     const isRunning = () => !paused && !document.hidden && !signal.aborted;
     const vault = parts(openReward, signal, `${game.id}-s${level + 1}`);
     // Each stage has its own picture size, tiles, and difficulty settings.
-    const { settings, rule } = roundSettings(game.game, level, stages[level].settings);
-    const stageConfig = { ...config, ...stages[level], settings };
+    const stage = stages[level];
+    const { settings, rule } = roundSettings(game.game, level, stage.settings);
+    const stageConfig = { ...config, ...stage, settings };
+    const quizKey = `fgm_quiz_${id}_${game.id}_${stage.quizBank ?? `s${level + 1}`}`;
+    const quizStorage = game.game === 'quiz' ? {
+      read: part => readValue(`${quizKey}_${part}`),
+      write: (part, value) => writeValue(`${quizKey}_${part}`, value, rootPath),
+      remove: part => removeValue(`${quizKey}_${part}`, rootPath),
+    } : undefined;
     if (rule) status.before(el('p', 'hint round-rule', `今回のルール　${rule}`));
     let activeAt = document.hidden ? null : performance.now();
     let activeMs = 0;
@@ -401,7 +448,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
       finish(won, score, { ...details, seconds: activeMs / 1000 });
     };
     const setPaused = mount({ config: stageConfig, area, status, signal, isRunning, palette: getPalette(), level, baseUrl: currentBase, assetUrl: at,
-      makeGallery: () => gallery(stageConfig, vault, signal, currentBase), openPart: vault, finish: complete });
+      makeGallery: () => gallery(stageConfig, vault, signal, currentBase), openPart: vault, quizStorage, finish: complete });
     pause = value => {
       paused = value;
       track();

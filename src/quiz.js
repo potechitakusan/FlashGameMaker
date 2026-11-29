@@ -15,16 +15,74 @@ function shuffled(items, random) {
   return result;
 }
 
-export function pickQuestions({ questions, count }, random = Math.random) {
-  return shuffled(questions, random).slice(0, count).map(question => {
+export function pickQuestions({ questions, count, answered }, random = Math.random) {
+  const available = questions.map((_, number) => number).filter(number => !answered?.has(number));
+  return shuffled(available, random).slice(0, count).map(number => {
+    const question = questions[number];
     const order = shuffled(question.choices.map((_, index) => index), random);
-    return { ...question, choices: order.map(index => question.choices[index]), answer: order.indexOf(question.answer) };
+    return { ...question, number, choices: order.map(index => question.choices[index]), answer: order.indexOf(question.answer) };
   });
 }
 
-export function mount({ config, area, status, isRunning, makeGallery, finish, baseUrl, signal }) {
+// A set bit represents a correct answer at that question's position in the bank.
+// Large banks use several cookies to keep each value within the browser's size limit.
+const questionsPerCookie = 12000;
+
+export function quizProgress(size, { read, write, remove }) {
+  const parts = Math.ceil(size / questionsPerCookie);
+  const threshold = Math.ceil(size * 4 / 5);
+  function load(part) {
+    try { return atob(read(part) ?? '').slice(0, questionsPerCookie / 8); } catch { return ''; }
+  }
+
+  function reset() {
+    for (let part = 0; part < parts; part++) remove(part);
+  }
+
+  function answered() {
+    const solved = new Set();
+    for (let part = 0; part < parts; part++) {
+      const bytes = load(part);
+      for (let byte = 0; byte < bytes.length; byte++) {
+        const value = bytes.charCodeAt(byte);
+        if (!value) continue;
+        for (let bit = 0; bit < 8; bit++) {
+          const number = part * questionsPerCookie + byte * 8 + bit;
+          if (number < size && (value & (1 << bit))) solved.add(number);
+        }
+      }
+    }
+    if (solved.size >= threshold) {
+      reset();
+      solved.clear();
+    }
+    return solved;
+  }
+
+  function remember(number) {
+    const solved = answered();
+    if (solved.has(number)) return;
+    if (solved.size + 1 >= threshold) {
+      reset();
+      return;
+    }
+    const part = Math.floor(number / questionsPerCookie);
+    const offset = number % questionsPerCookie;
+    const byte = Math.floor(offset / 8);
+    const bytes = load(part).padEnd(byte + 1, '\0');
+    const updated = String.fromCharCode(bytes.charCodeAt(byte) | (1 << (offset % 8)));
+    write(part, btoa(bytes.slice(0, byte) + updated + bytes.slice(byte + 1)));
+  }
+
+  return { answered, remember };
+}
+
+export function mount({ config, area, status, isRunning, makeGallery, finish, baseUrl, quizStorage, signal }) {
   const { settings } = config;
-  const questions = pickQuestions(settings);
+  const progress = quizStorage && quizProgress(settings.questions.length, quizStorage);
+  const questions = pickQuestions({ ...settings, answered: progress?.answered() });
+  const goalSettings = { count: questions.length, rate: settings.rate,
+    minimumCorrect: settings.minimumCorrect === undefined ? undefined : Math.min(settings.minimumCorrect, questions.length) };
   let index = 0;
   let correct = 0;
   let streak = 0;
@@ -39,7 +97,7 @@ export function mount({ config, area, status, isRunning, makeGallery, finish, ba
   gallery.progress.hidden = true;
   layout.append(gallery.element, card);
   area.append(layout);
-  const goal = settings.minimumCorrect === undefined ? `>${settings.rate}%` : `≥${settings.minimumCorrect} 問`;
+  const goal = goalSettings.minimumCorrect === undefined ? `>${goalSettings.rate}%` : `≥${goalSettings.minimumCorrect} 問`;
 
   function picture(region) {
     if (!region) return null;
@@ -74,6 +132,7 @@ export function mount({ config, area, status, isRunning, makeGallery, finish, ba
       judged = true;
       const right = selected === question.answer;
       if (right) {
+        progress?.remember(question.number);
         correct++;
         combo = Math.max(combo, ++streak);
         if (streak % threshold === 0) help = 1;
@@ -123,11 +182,11 @@ export function mount({ config, area, status, isRunning, makeGallery, finish, ba
 
   function next() {
     index++;
-    if (index >= questions.length) finish(quizWon(correct, settings), `${questions.length} 問中 ${correct} 問正解しました。`,
+    if (index >= questions.length) finish(quizWon(correct, goalSettings), `${questions.length} 問中 ${correct} 問正解しました。`,
       { progress: 100 * correct / questions.length, misses: questions.length - correct, combo });
     else {
       const remaining = questions.length - index;
-      if (!help && !rescueUsed && index > correct && quizWon(correct + remaining, settings) && !quizWon(correct + remaining - 1, settings)) {
+      if (!help && !rescueUsed && index > correct && quizWon(correct + remaining, goalSettings) && !quizWon(correct + remaining - 1, goalSettings)) {
         rescueUsed = true;
         help = 1;
       }
