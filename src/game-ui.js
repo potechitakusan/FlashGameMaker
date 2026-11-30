@@ -46,13 +46,17 @@ export function consentTextParts(text) {
   return parts;
 }
 
+function linkedText(text) {
+  return consentTextParts(text).map(part => typeof part === 'string' ? part : externalLink('', part.label, part.href));
+}
+
 // localhost and bare IP addresses are shared by every game a player runs on their own machine or network.
 function isLocalHost(host) {
   return !host || host === 'localhost' || host.endsWith('.localhost') || host.includes(':') || /^[\d.]+$/.test(host);
 }
 export async function run(manifest, { at, rootPath, readValue, writeValue, removeValue, loadGame, openReward, offline = false }) {
   const app = document.querySelector('#app');
-  const { theme, author, links = [], consent, id, consentKey } = manifest;
+  const { theme, author, links = [], consent, id, consentKey, distributionVersion, announcements = [] } = manifest;
   // The page names its game. The top page of a distribution with several games names none and lists them.
   const game = manifest.games.find(entry => entry.id === document.documentElement.dataset.game) ?? (manifest.menu ? null : manifest.games[0]);
   const illustrationCopyright = game?.illustrationCopyright;
@@ -84,6 +88,10 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     return;
   }
   document.documentElement.dataset.theme = theme;
+  if (config.baseColor) {
+    document.documentElement.dataset.customColor = '';
+    document.documentElement.style.setProperty('--base-color', config.baseColor);
+  }
   document.title = title;
   if (config.sound === false) setMuted(true);
   if (!config.allowSave) {
@@ -131,27 +139,29 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
       dialog.close();
       showStart();
     }));
-  dialog.append(actions, consentLink());
+  dialog.append(actions, consentFooter());
 
   const viewer = el('dialog', 'viewer');
   const viewerImage = el('img');
   const viewerClose = button('top-action viewer-close', '×');
   viewerClose.setAttribute('aria-label', '拡大表示を閉じる');
-  viewer.append(viewerImage);
-  if (illustrationCopyright) viewer.append(el('p', 'illustration-copyright viewer-copyright', illustrationCopyright));
-  viewer.append(viewerClose, consentLink());
+  const viewerCopyright = el('p', 'illustration-copyright viewer-copyright');
+  viewer.append(viewerImage, viewerCopyright, viewerClose, consentFooter());
   viewer.addEventListener('click', event => { if (!event.defaultPrevented) viewer.close(); });
-  function zoom(image) {
+  function zoom(image, copyright = illustrationCopyright) {
     viewerImage.src = image.src;
     viewerImage.alt = image.alt;
+    viewerCopyright.textContent = copyright ?? '';
+    viewerCopyright.hidden = !copyright;
     viewer.showModal();
   }
 
-  app.replaceChildren(header, stage, consentLink(), dialog, viewer);
+  app.replaceChildren(header, stage, consentFooter(), dialog, viewer);
   app.removeAttribute('aria-busy');
 
   let round;
   let pause;
+  let gallerySession;
   // level counts from 0. Cleared stages are kept as one bit each, so stages can be cleared in any order.
   let done = game ? readProgress(game) : 0;
   const isCleared = index => Boolean(done & (1 << index));
@@ -218,6 +228,8 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
   dialog.addEventListener('close', () => pause?.(false));
 
   function screen(name, ...children) {
+    gallerySession?.abort();
+    gallerySession = null;
     stage.dataset.screen = name;
     markTitle.textContent = name !== 'play' ? description.name : count > 1 ? `${title}　${level + 1}/${count}` : title;
     stage.replaceChildren(...children.filter(Boolean));
@@ -279,7 +291,9 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     });
   }
 
-  function consentLink() {
+  function consentFooter() {
+    const footer = el('div', 'consent-footer');
+    if (distributionVersion) footer.append(el('span', 'distribution-version', `d ${distributionVersion}`));
     const link = el('a', 'consent-review', '同意文の再表示');
     link.href = '#consent';
     link.addEventListener('click', event => {
@@ -294,7 +308,8 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
       viewerImage.removeAttribute('src');
       showConsent().focus();
     });
-    return link;
+    footer.append(link);
+    return footer;
   }
 
   // Nothing from the game, not even its picture, is shown until the player has agreed once.
@@ -305,9 +320,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     const heading = el('h1', '', title);
     heading.tabIndex = -1;
     const message = el('p', 'consent-text');
-    for (const part of consentTextParts(consent.text)) {
-      message.append(typeof part === 'string' ? part : externalLink('', part.label, part.href));
-    }
+    message.append(...linkedText(consent.text));
     const note = el('p', 'hint');
     note.setAttribute('role', 'status');
     box.append(el('span', 'eyebrow', 'BEFORE YOU PLAY'), heading, message,
@@ -341,6 +354,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
       thumb.alt = '';
       thumb.width = thumb.height = 76;
       thumb.draggable = false;
+      thumb.loading = 'lazy';
       thumb.src = at(`./images/${entry.id}-thumb.webp`);
       let cleared = 0;
       for (let bits = readProgress(entry); bits; bits >>= 1) cleared += bits & 1;
@@ -348,9 +362,128 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
       text.append(el('span', 'micro', kind.english), el('strong', '', entry.title),
         el('small', '', `${kind.name}・${entry.stages.length} ステージ${cleared ? `（${cleared} クリア）` : ''}`));
       card.append(thumb, text);
+      const remaining = entry.stages.length - cleared;
+      if (manifest.showProgressBadges && remaining) {
+        const badge = el('span', 'progress-badge', cleared ? String(remaining) : 'New');
+        badge.setAttribute('aria-label', cleared ? `未クリア ${remaining} ステージ` : 'New・未クリア');
+        card.append(badge);
+      }
       list.append(card);
     }
-    screen('menu', intro, list, credits());
+    screen('menu', intro, menuActions(), list, credits());
+  }
+
+  // Returning with the browser's Back button can restore the menu without reloading its scripts.
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && stage.dataset.screen === 'menu') showMenu();
+  });
+
+  function menuActions() {
+    const row = el('div', 'menu-actions');
+    if (manifest.showGallery) row.append(button('secondary', '取得済み画像ギャラリー', showRewardGallery));
+    if (announcements.length) row.append(button('secondary', 'お知らせ', showAnnouncements));
+    return row.childElementCount ? row : null;
+  }
+
+  function showMenuScreen(name, headingText, content) {
+    const intro = el('div', 'intro');
+    const heading = el('h1', '', headingText);
+    heading.tabIndex = -1;
+    intro.append(heading);
+    const back = button('secondary', manifest.menu ? 'ゲーム選択へ戻る' : '最初の画面へ戻る', () => {
+      if (game) showStart();
+      else showMenu();
+      [...stage.querySelectorAll('.menu-actions button')].find(action => action.textContent === headingText)?.focus();
+    });
+    screen(name, intro, content, back);
+    heading.focus();
+  }
+
+  function showAnnouncements() {
+    const list = el('div', 'announcements');
+    for (const entry of announcements) {
+      const article = el('article', 'announcement');
+      const date = el('time', '', entry.date);
+      date.dateTime = entry.date;
+      const text = el('p', 'announcement-text');
+      text.append(...linkedText(entry.text));
+      article.append(el('h2', '', entry.title), date, text);
+      list.append(article);
+    }
+    showMenuScreen('announcements', 'お知らせ', list);
+  }
+
+  function showRewardGallery() {
+    const list = el('div', 'reward-gallery');
+    const items = manifest.games.flatMap(entry => {
+      const cleared = readProgress(entry);
+      return entry.stages.flatMap((_, index) => cleared & (1 << index) ? [{ entry, index }] : []);
+    });
+    showMenuScreen('reward-gallery', '取得済み画像ギャラリー', items.length ? list : el('p', 'hint', 'ステージをクリアすると報酬画像がここに並びます。'));
+    if (!items.length) return;
+
+    const controller = new AbortController();
+    gallerySession = controller;
+    const { signal } = controller;
+    const urls = [];
+    const loads = new Map();
+    const observer = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        observer.unobserve(target);
+        void loads.get(target)?.();
+        loads.delete(target);
+      }
+    });
+    signal.addEventListener('abort', () => {
+      observer.disconnect();
+      urls.forEach(URL.revokeObjectURL);
+    }, { once: true });
+
+    for (const { entry, index } of items) {
+      const label = `${entry.title}・ステージ ${index + 1}`;
+      const tile = el('figure', 'reward-tile');
+      const caption = el('figcaption', '', label);
+      const picture = el('div', 'reward-picture');
+      const image = el('img');
+      image.alt = `${label}の報酬画像`;
+      image.draggable = false;
+      const preview = button('reward-preview', undefined, () => zoom(image, entry.illustrationCopyright));
+      preview.setAttribute('aria-label', `${image.alt}を拡大`);
+      preview.append(image);
+      preview.hidden = true;
+      const pending = el('p', 'hint', '画像を開いています…');
+      const retry = button('secondary', '画像を読み直す', load);
+      retry.hidden = true;
+      const save = el('a', 'secondary save', '画像を保存');
+      save.hidden = true;
+      picture.append(preview, pending, retry);
+      tile.append(picture, caption, save);
+      list.append(tile);
+      loads.set(tile, load);
+      observer.observe(tile);
+
+      async function load() {
+        retry.hidden = true;
+        pending.hidden = false;
+        try {
+          const blob = await openReward(`${entry.id}-s${index + 1}-full`, signal);
+          if (signal.aborted) return;
+          image.src = URL.createObjectURL(blob);
+          urls.push(image.src);
+          preview.hidden = false;
+          if (config.allowSave) {
+            save.href = image.src;
+            save.download = `${entry.title}-${index + 1}.webp`;
+            save.hidden = false;
+          }
+        } catch {
+          if (!signal.aborted) retry.hidden = false;
+        } finally {
+          if (!signal.aborted) pending.hidden = true;
+        }
+      }
+    }
   }
 
   function showStart() {
@@ -400,7 +533,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
         picker.append(chip);
       }
     }
-    screen('start', intro, art.figure, picker, note, begin, menuLink(), credits());
+    screen('start', intro, art.figure, picker, note, begin, menuLink(), manifest.menu ? null : menuActions(), credits());
     void choose(isOpen(level) ? level : nextStage());
   }
 
@@ -468,7 +601,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     round = controller;
     const signal = controller.signal;
     if (won && !isCleared(level)) {
-      done |= 1 << level;
+      done |= readProgress(game) | (1 << level);
       writeValue(progressCookie(game), String(done), rootPath);
     }
     const last = level + 1 >= count;

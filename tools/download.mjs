@@ -42,7 +42,7 @@ export async function writeDownloads(staging, manifest, seals, credits) {
     }).replaceAll('<', '\\u003c');
     const info = [license, zipLicense, usesEnemyPack && assetNotice, credits].filter(Boolean).join('\n\n').replaceAll('--', '- -');
     const values = {
-      game: game.id, title: escapeHtml(game.title), themeColor: themes[manifest.theme].color,
+      game: game.id, title: escapeHtml(game.title), themeColor: game.baseColor ?? manifest.baseColor ?? themes[manifest.theme].color,
       description: escapeHtml(games[game.game].rules), preview: '<link rel="icon" href="data:,">',
       headAssets: `<style>\n${css}\n  </style>`,
       bodyAssets: `<!--\n${info}\n  -->\n  <script id="game-data" type="application/json">${data}</script>\n  <script>${inlineScript(zip)}\n${inlineScript(bundled.get(game.game))}</script>`,

@@ -5,7 +5,7 @@ import test from 'node:test';
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipReader, ZipWriter } from '@zip.js/zip.js';
 import sharp from 'sharp';
 import { autoMask, build, maskPreview } from '../tools/build.mjs';
-import { readConfig, work } from '../tools/config.mjs';
+import { readConfig, root, work } from '../tools/config.mjs';
 import { adoptEnv, filledSample, loadEnv } from '../tools/env.mjs';
 import { generate } from '../tools/providers.mjs';
 import { clearLines, softLanding } from '../src/blocks.js';
@@ -341,6 +341,13 @@ test('one distribution holds several games, each with its own stages, images, an
   const collection = {
     images: undefined,
     title: '夜の温室コレクション',
+    baseColor: '#009FB7',
+    showGallery: true,
+    showProgressBadges: true,
+    announcements: [
+      { title: '公開', date: '2026-11-20', text: 'コレクションを公開しました。' },
+      { title: '追加', date: '2026-11-30', text: '[案内](https://example.com/about)' },
+    ],
     illustrationCopyright: 'イラスト © 2026 共通表示例',
     url: 'https://example.com/play',
     shareText: '遊んでみてください',
@@ -353,10 +360,11 @@ test('one distribution holds several games, each with its own stages, images, an
         { base: 'base.png', reward: 'reward.png', settings: { mask } },
         { reward: 'base.png', settings: { mask, hazards: 4 } },
       ] },
-      { game: 'quiz', settings: { questions: ['一', '二', '三', '四'].map(question), count: 2 }, stages: [
+      { game: 'quiz', baseColor: '#BA0075', questionSets: { first: ['一', '二', '三', '四'].map(question), last: [question('五')] },
+        settings: { questionSet: 'first', count: 2 }, stages: [
         { base: 'base.png', reward: 'reward.png' },
         { base: 'tall.png', reward: 'tall.png' },
-        { base: 'base.png', reward: 'reward.png', settings: { questions: [question('五')], count: 1 } },
+        { base: 'base.png', reward: 'reward.png', settings: { questionSet: 'last', count: 1 } },
       ] },
       { id: 'fleet', game: 'shooter', enemyPack: 'flat', illustrationCopyright: 'イラスト © 2026 ゲーム別表示例',
         images: { base: 'base.png', reward: 'reward.png' } },
@@ -370,6 +378,11 @@ test('one distribution holds several games, each with its own stages, images, an
   const manifest = JSON.parse(await readFile(path.join(output, 'game.json')));
   assert.equal(manifest.menu, true);
   assert.equal(manifest.title, '夜の温室コレクション');
+  assert.equal(manifest.distributionVersion, (await readFile(path.join(root, 'distribution-version.txt'), 'utf8')).trim());
+  assert.equal(manifest.baseColor, collection.baseColor);
+  assert.equal(manifest.showGallery, true);
+  assert.equal(manifest.showProgressBadges, true);
+  assert.deepEqual(manifest.announcements, [...collection.announcements].reverse());
   assert.deepEqual(manifest.games.map(game => game.id), ['blocks', 'border', 'quiz', 'fleet']);
   const [blocks, border, quiz, fleet] = manifest.games;
   assert.equal(blocks.illustrationCopyright, collection.illustrationCopyright);
@@ -390,9 +403,11 @@ test('one distribution holds several games, each with its own stages, images, an
   // The top page lists the games, and each game has a page of its own to link to.
   const top = await readFile(path.join(output, 'index.html'), 'utf8');
   assert.ok(top.includes('data-game=""') && top.includes('<title>夜の温室コレクション</title>') && top.includes('src="./app.js"'));
+  assert.ok(top.includes('name="theme-color" content="#009FB7"'));
   for (const game of manifest.games) {
     const html = await readFile(path.join(output, game.id, 'index.html'), 'utf8');
     assert.ok(html.includes(`data-game="${game.id}"`) && html.includes('src="../app.js"') && html.includes('href="../icon.png"'));
+    assert.ok(html.includes(`name="theme-color" content="${game.id === 'quiz' ? '#BA0075' : '#009FB7'}"`));
     assert.ok(html.includes(`content="https://example.com/play/${game.id}/card.jpg"`));
     assert.ok(!html.includes('{{'));
     assert.deepEqual(await sharp(path.join(output, game.id, 'card.jpg')).metadata().then(({ width, height }) => [width, height]), [1200, 630]);
@@ -410,8 +425,33 @@ test('one distribution holds several games, each with its own stages, images, an
   await broken(games => { delete games[1].stages[0].base; }, /最初のステージ/);
   await broken(games => { games[0].id = 'rewards'; }, /id は/);
   await broken(games => { games[0].illustrationCopyright = ''; }, /games\[0\]\.illustrationCopyright/);
+  await broken(games => { games[2].stages[2].settings.questionSet = 'missing'; }, /ステージ3: .*questionSets にありません/);
+  await broken(games => { games[2].stages[2].settings.questions = [question('六')]; }, /questions と questionSet/);
   await save({ ...collection, game: 'blocks' });
   await assert.rejects(readConfig(file), /どちらか一方/);
+});
+
+test('one distribution accepts twenty independently named series and validates top-page options', async t => {
+  const { file, save } = await project(t);
+  const options = { images: undefined, games: Array.from({ length: 20 }, (_, index) => ({
+    id: `puzzle-${index + 1}`, game: 'jigsaw', images: { base: 'base.png', reward: 'reward.png' },
+  })) };
+  await save(options);
+  const { config } = await readConfig(file);
+  assert.equal(config.games.length, 20);
+  assert.equal(config.showGallery, undefined);
+  assert.equal(config.showProgressBadges, undefined);
+  assert.equal(config.baseColor, undefined);
+  const rejects = async (overrides, pattern) => {
+    await save({ ...options, ...overrides });
+    await assert.rejects(readConfig(file), pattern);
+  };
+  await rejects({ games: [...options.games, { ...options.games[0], id: 'puzzle-21' }] }, /1〜20件/);
+  await rejects({ showGallery: 'true' }, /showGallery は true または false/);
+  await rejects({ baseColor: 'cyan' }, /#RRGGBB/);
+  const entry = { title: 'お知らせ', date: '2026-11-30', text: '本文' };
+  await rejects({ announcements: [{ ...entry, title: 'あ'.repeat(33) }] }, /32文字以内/);
+  await rejects({ announcements: [{ ...entry, date: '2026-02-29' }] }, /実在する日付/);
 });
 
 test('offline builds produce isolated single HTML files without modifying Cloudflare output', async t => {
@@ -443,6 +483,7 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
   };
   const quiz = await get('exam');
   assert.equal(quiz.manifest.menu, false);
+  assert.equal(quiz.manifest.distributionVersion, JSON.parse(before).distributionVersion);
   assert.equal(quiz.manifest.games.length, 1);
   assert.equal(quiz.manifest.games[0].illustrationCopyright, illustrationCopyright);
   assert.equal(quiz.manifest.games[0].stages.length, 10);

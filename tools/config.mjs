@@ -6,7 +6,7 @@ import { games, themes, enemyPacks, tileCount } from '../src/catalog.js';
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const work = path.join(root, 'work');
 export const maxStages = 10;
-export const maxGames = 8;
+export const maxGames = 20;
 
 export function isInside(parent, child) {
   const relative = path.relative(parent, child);
@@ -95,11 +95,10 @@ function parseShooter(value) {
   };
 }
 
-function parseQuiz(value) {
-  allowed(value, 'settings', ['questions', 'count', 'rate', 'minimumCorrect']);
-  if (!Array.isArray(value.questions) || !value.questions.length) throw new Error('クイズには questions が1問以上必要です。');
-  const questions = value.questions.map((entry, index) => {
-    const label = `questions[${index}]`;
+function parseQuestions(value, field) {
+  if (!Array.isArray(value) || !value.length) throw new Error(`${field} には1問以上必要です。`);
+  return value.map((entry, index) => {
+    const label = `${field}[${index}]`;
     object(entry, label);
     allowed(entry, label, ['text', 'choices', 'answer', 'imageRegion']);
     if (!Array.isArray(entry.choices) || entry.choices.length < 2 || entry.choices.length > 4) {
@@ -121,12 +120,34 @@ function parseQuiz(value) {
       ...(region && { imageRegion: region }),
     };
   });
+}
+
+function parseQuiz(value, questionSets) {
+  allowed(value, 'settings', ['questions', 'questionSet', 'count', 'rate', 'minimumCorrect']);
+  let questions;
+  if (value.questionSet !== undefined) {
+    const id = string(value.questionSet, 'questionSet');
+    questions = questionSets.get(id);
+    if (!questions) throw new Error(`questionSet「${id}」が questionSets にありません。`);
+  } else {
+    questions = parseQuestions(value.questions, 'questions');
+  }
   const count = number(value.count ?? Math.min(5, questions.length), 'count', 1, questions.length);
   if (value.rate !== undefined && value.minimumCorrect !== undefined) throw new Error('rate と minimumCorrect はどちらか一方を指定してください。');
   const goal = value.minimumCorrect !== undefined
     ? { minimumCorrect: number(value.minimumCorrect, 'minimumCorrect', 1, count) }
     : { rate: number(value.rate ?? 60, 'rate', 0, 99.999, false) };
   return { questions, count, ...goal };
+}
+
+function quizSettings(shared, stage) {
+  if (stage.questions !== undefined && stage.questionSet !== undefined) {
+    throw new Error('questions と questionSet はどちらか一方を指定してください。');
+  }
+  const settings = { ...shared, ...stage };
+  if (stage.questions !== undefined) delete settings.questionSet;
+  if (stage.questionSet !== undefined) delete settings.questions;
+  return settings;
 }
 
 function parseBreaker(value) {
@@ -175,6 +196,28 @@ function parseLinks(value) {
   });
 }
 
+function parseBaseColor(value, field) {
+  if (typeof value !== 'string' || !/^#[\da-f]{6}$/i.test(value)) throw new Error(`${field} は #RRGGBB 形式で指定してください。`);
+  return value;
+}
+
+function parseAnnouncements(value) {
+  if (!Array.isArray(value)) throw new Error('announcements は配列で指定してください。');
+  const segmenter = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+  return value.map((entry, index) => {
+    const label = `announcements[${index}]`;
+    allowed(object(entry, label), label, ['title', 'date', 'text']);
+    const title = string(entry.title, `${label}.title`);
+    if ([...segmenter.segment(title)].length > 32) throw new Error(`${label}.title は32文字以内にしてください。`);
+    const date = string(entry.date, `${label}.date`);
+    const timestamp = Date.parse(date);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== date) {
+      throw new Error(`${label}.date は実在する日付を YYYY-MM-DD 形式で指定してください。`);
+    }
+    return { title, date, text: string(entry.text, `${label}.text`) };
+  }).sort((first, second) => second.date.localeCompare(first.date));
+}
+
 function parseJigsaw(value) {
   allowed(value, 'settings', []);
   return {};
@@ -184,8 +227,8 @@ const parsers = { blocks: parseBlocks, territory: parseTerritory, shooter: parse
 const stageSelects = { sequence: true, free: true };
 // Folder names the build uses beside the per-game pages.
 const reservedIds = ['rewards', 'enemies', 'images'];
-const sharedFields = ['title', 'theme', 'enemyPack', 'credits', 'author', 'links', 'illustrationCopyright', 'shareText', 'url', 'sound', 'consent', 'allowSave', 'linkPreview'];
-const gameFields = ['game', 'title', 'enemyPack', 'images', 'stages', 'stageSelect', 'settings', 'illustrationCopyright', 'shareText'];
+const sharedFields = ['title', 'theme', 'baseColor', 'enemyPack', 'credits', 'author', 'links', 'illustrationCopyright', 'shareText', 'url', 'sound', 'consent', 'allowSave', 'linkPreview', 'showGallery', 'showProgressBadges', 'announcements'];
+const gameFields = ['game', 'title', 'baseColor', 'enemyPack', 'images', 'stages', 'stageSelect', 'settings', 'illustrationCopyright', 'shareText', 'questionSets'];
 
 // One entry per stage of the raw JSON: where its images are and which object holds its own settings.
 // `images` is the short form for one picture that changes step by step; its stages share the game's settings.
@@ -246,6 +289,18 @@ function parseGame(raw, where, directory, defaults) {
     throw new Error(`${where}stageSelect が free のときは、stages の全ステージに base を指定してください。`);
   }
   const shared = object(raw.settings ?? {}, `${where}settings`);
+  const questionSets = new Map();
+  if (raw.questionSets !== undefined) {
+    const field = `${where}questionSets`;
+    if (game !== 'quiz') throw new Error(`${field} はクイズで使う設定です。`);
+    for (const [id, questions] of Object.entries(object(raw.questionSets, field))) {
+      if (!id || id.trim() !== id) throw new Error(`${field} の名前は空欄や前後の空白を避けてください。`);
+      questionSets.set(id, parseQuestions(questions, `${field}.${id}`));
+    }
+  }
+  if (game === 'quiz' && shared.questions !== undefined && shared.questionSet !== undefined) {
+    throw new Error(`${where}settings の questions と questionSet はどちらか一方を指定してください。`);
+  }
   const shareText = raw.shareText ?? defaults.shareText;
   const illustrationCopyright = raw.illustrationCopyright === undefined ? defaults.illustrationCopyright
     : string(raw.illustrationCopyright, `${where}illustrationCopyright`);
@@ -254,6 +309,7 @@ function parseGame(raw, where, directory, defaults) {
     config: {
       game,
       title: string(raw.title ?? games[game].name, `${where}title`),
+      ...(where && raw.baseColor !== undefined && { baseColor: parseBaseColor(raw.baseColor, `${where}baseColor`) }),
       enemyPack: pick(raw.enemyPack ?? defaults.enemyPack, `${where}enemyPack`, enemyPacks),
       ...(illustrationCopyright !== undefined && { illustrationCopyright }),
       ...(shareText !== undefined && { shareText: string(shareText, `${where}shareText`) }),
@@ -261,8 +317,9 @@ function parseGame(raw, where, directory, defaults) {
       stages: stages.map((stage, index) => {
         let settings;
         try {
-          const { randomRule, ...options } = { ...shared, ...stage.settings };
-          settings = parsers[game](options);
+          const merged = game === 'quiz' ? quizSettings(shared, stage.settings) : { ...shared, ...stage.settings };
+          const { randomRule, ...options } = merged;
+          settings = parsers[game](options, questionSets);
           if (randomRule !== undefined) settings.randomRule = flag(randomRule, 'randomRule');
         } catch (error) {
           throw new Error(where || stages.length > 1 ? `${where}ステージ${index + 1}: ${error.message}` : error.message);
@@ -317,8 +374,12 @@ export async function readConfig(filename) {
     config: {
       title: single ? parsed[0].config.title : string(raw.title ?? 'ミニゲーム集', 'title'),
       theme,
+      ...(raw.baseColor !== undefined && { baseColor: parseBaseColor(raw.baseColor, 'baseColor') }),
       // A single game opens directly. Several games get a page to choose from and a page each.
       menu: !single,
+      ...(flag(raw.showGallery, 'showGallery', false) && { showGallery: true }),
+      ...(flag(raw.showProgressBadges, 'showProgressBadges', false) && { showProgressBadges: true }),
+      ...(raw.announcements !== undefined && { announcements: parseAnnouncements(raw.announcements) }),
       ...(raw.author !== undefined && { author: parseAuthor(raw.author) }),
       ...(raw.links !== undefined && { links: parseLinks(raw.links) }),
       ...(flag(raw.sound, 'sound', true) === false && { sound: false }),
