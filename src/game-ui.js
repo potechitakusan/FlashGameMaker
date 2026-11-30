@@ -139,14 +139,14 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
       dialog.close();
       showStart();
     }));
-  dialog.append(actions, consentFooter());
+  dialog.append(actions);
 
   const viewer = el('dialog', 'viewer');
   const viewerImage = el('img');
   const viewerClose = button('top-action viewer-close', '×');
   viewerClose.setAttribute('aria-label', '拡大表示を閉じる');
   const viewerCopyright = el('p', 'illustration-copyright viewer-copyright');
-  viewer.append(viewerImage, viewerCopyright, viewerClose, consentFooter());
+  viewer.append(viewerImage, viewerCopyright, viewerClose);
   viewer.addEventListener('click', event => { if (!event.defaultPrevented) viewer.close(); });
   function zoom(image, copyright = illustrationCopyright) {
     viewerImage.src = image.src;
@@ -156,7 +156,8 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     viewer.showModal();
   }
 
-  app.replaceChildren(header, stage, consentFooter(), dialog, viewer);
+  const consentControls = consentFooter();
+  app.replaceChildren(header, stage, consentControls, dialog, viewer);
   app.removeAttribute('aria-busy');
 
   let round;
@@ -230,6 +231,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
   function screen(name, ...children) {
     gallerySession?.abort();
     gallerySession = null;
+    consentControls.hidden = name !== 'menu' && name !== 'start';
     stage.dataset.screen = name;
     markTitle.textContent = name !== 'play' ? description.name : count > 1 ? `${title}　${level + 1}/${count}` : title;
     stage.replaceChildren(...children.filter(Boolean));
@@ -299,13 +301,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     link.addEventListener('click', event => {
       event.preventDefault();
       removeValue(consentCookie, consentPath);
-      clearTimeout(resultTimer);
-      pendingResult = null;
-      pointers.clear();
       stop();
-      dialog.close();
-      viewer.close();
-      viewerImage.removeAttribute('src');
       showConsent().focus();
     });
     footer.append(link);

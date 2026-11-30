@@ -248,7 +248,7 @@ h1, h2, p, figure { margin: 0; }
 .consent h1 { font-family: var(--display); font-size: clamp(22px, 6.4vw, 30px); line-height: 1.25; overflow-wrap: anywhere; }
 .consent-text { padding: 14px 0; border-block: 1px solid var(--hairline); font-size: 15px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .consent-text a { color: var(--accent); text-underline-offset: 2px; }
-.shell:has(> .consent-footer) { padding-bottom: calc(46px + env(safe-area-inset-bottom)); }
+.shell:has(> .consent-footer:not([hidden])) { padding-bottom: calc(46px + env(safe-area-inset-bottom)); }
 .shell:has(> dialog[open]) > .consent-footer { visibility: hidden; }
 .consent-footer {
   position: fixed; z-index: 2; right: max(12px, env(safe-area-inset-right)); bottom: calc(7px + env(safe-area-inset-bottom));
