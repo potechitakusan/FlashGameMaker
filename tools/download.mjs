@@ -10,6 +10,7 @@ const inlineScript = text => text.replace(/<\/script/gi, '<\\/script');
 export async function writeDownloads(staging, manifest, seals, credits) {
   const output = path.join(staging, 'html');
   const source = path.join(root, 'src');
+  const { theme } = manifest;
   const [template, css, zip, license, zipLicense, assetNotice] = await Promise.all([
     readFile(path.join(source, 'index.html'), 'utf8'),
     readFile(path.join(source, 'style.css'), 'utf8'),
@@ -41,8 +42,11 @@ export async function writeDownloads(staging, manifest, seals, credits) {
       seals: seals.map(part => Object.fromEntries(archiveIds.map(id => [id, part[id]]))),
     }).replaceAll('<', '\\u003c');
     const info = [license, zipLicense, usesEnemyPack && assetNotice, credits].filter(Boolean).join('\n\n').replaceAll('--', '- -');
+    const baseColor = game.baseColor ?? manifest.baseColor;
     const values = {
-      game: game.id, title: escapeHtml(game.title), themeColor: game.baseColor ?? manifest.baseColor ?? themes[manifest.theme].color,
+      game: game.id, theme, title: escapeHtml(game.title), themeColor: baseColor ?? themes[theme].color,
+      baseColorAttributes: baseColor ? ` data-custom-color style="--base-color: ${baseColor}"` : '',
+      colorScheme: theme === 'ribbon' ? 'dark' : 'light',
       description: escapeHtml(games[game.game].rules), preview: '<link rel="icon" href="data:,">',
       headAssets: `<style>\n${css}\n  </style>`,
       bodyAssets: `<!--\n${info}\n  -->\n  <script id="game-data" type="application/json">${data}</script>\n  <script>${inlineScript(zip)}\n${inlineScript(bundled.get(game.game))}</script>`,

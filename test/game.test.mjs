@@ -260,6 +260,8 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
     assert.ok(html.includes('<title>&#60;月&#62; &#38; &#34;星&#34;</title>'));
     assert.ok(html.includes('content="https://example.com/play/card.jpg"'));
     assert.ok(html.includes(`data-game="${game}"`) && html.includes('src="./app.js"'));
+    assert.ok(html.includes(`data-game="${game}" data-theme="ribbon">`));
+    assert.ok(html.includes('name="color-scheme" content="dark"'));
     assert.ok(!html.includes('{{'));
     assert.deepEqual(await sharp(path.join(output, 'card.jpg')).metadata().then(({ width, height }) => [width, height]), [1200, 630]);
     assert.equal((await readdir(path.join(output, 'rewards'))).length, stage.regions.length + 1);
@@ -403,11 +405,14 @@ test('one distribution holds several games, each with its own stages, images, an
   // The top page lists the games, and each game has a page of its own to link to.
   const top = await readFile(path.join(output, 'index.html'), 'utf8');
   assert.ok(top.includes('data-game=""') && top.includes('<title>夜の温室コレクション</title>') && top.includes('src="./app.js"'));
+  assert.ok(top.includes('data-theme="tide" data-custom-color style="--base-color: #009FB7"'));
   assert.ok(top.includes('name="theme-color" content="#009FB7"'));
   for (const game of manifest.games) {
     const html = await readFile(path.join(output, game.id, 'index.html'), 'utf8');
     assert.ok(html.includes(`data-game="${game.id}"`) && html.includes('src="../app.js"') && html.includes('href="../icon.png"'));
-    assert.ok(html.includes(`name="theme-color" content="${game.id === 'quiz' ? '#BA0075' : '#009FB7'}"`));
+    const color = game.id === 'quiz' ? '#BA0075' : '#009FB7';
+    assert.ok(html.includes(`data-theme="tide" data-custom-color style="--base-color: ${color}"`));
+    assert.ok(html.includes(`name="theme-color" content="${color}"`));
     assert.ok(html.includes(`content="https://example.com/play/${game.id}/card.jpg"`));
     assert.ok(!html.includes('{{'));
     assert.deepEqual(await sharp(path.join(output, game.id, 'card.jpg')).metadata().then(({ width, height }) => [width, height]), [1200, 630]);
@@ -460,7 +465,7 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
   const illustrationCopyright = 'イラスト © ' + title;
   const question = { text: title, choices: ['A', 'B', 'C'], answer: 0, imageRegion: [.1, .2, .3, .4] };
   const games = [
-    { id: 'exam', game: 'quiz', title, illustrationCopyright, images: { base: 'base.png', rewards: Array(10).fill('reward.png') },
+    { id: 'exam', game: 'quiz', title, illustrationCopyright, baseColor: '#BA0075', images: { base: 'base.png', rewards: Array(10).fill('reward.png') },
       settings: { count: 1, questions: [question, ...Array.from({ length: 4 }, (_, index) => ({ ...question, text: `追加問題${index + 1}` }))] } },
     { id: 'fleet', game: 'shooter', enemyPack: 'flat', settings: { highlightTiles: [1, 2, 2] }, images: { base: 'base.png', reward: 'reward.png' } },
     { id: 'border', game: 'territory', enemyPack: 'paper', images: { base: 'base.png', reward: 'reward.png' },
@@ -482,6 +487,8 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
     return JSON.parse(html.match(/<script id="game-data" type="application\/json">([^\n]+)<\/script>/)[1]);
   };
   const quiz = await get('exam');
+  const quizHtml = await readFile(path.join(offline, 'game-exam.html'), 'utf8');
+  assert.ok(quizHtml.includes('data-theme="tide" data-custom-color style="--base-color: #BA0075"'));
   assert.equal(quiz.manifest.menu, false);
   assert.equal(quiz.manifest.distributionVersion, JSON.parse(before).distributionVersion);
   assert.equal(quiz.manifest.games.length, 1);

@@ -55,15 +55,18 @@ const escapeHtml = value => value.replace(/[&<>"']/g, character => `&#${characte
 
 // Link previews and home-screen icons are cut from a base image, centred on its most eye-catching area.
 // `folder` is '' for the page at the top of the distribution and '<id>/' for a game's own page.
-async function writePage(directory, { folder, game, title, description, themeColor, image, publicUrl, linkPreview }) {
+async function writePage(directory, { folder, game, title, description, theme, baseColor, image, publicUrl, linkPreview }) {
   const crop = (width, height) => sharp(image).resize({ width, height, fit: 'cover', position: sharp.strategy.attention });
   const up = folder ? '../' : './';
   const pageUrl = publicUrl && `${publicUrl}${folder}`;
   const values = {
     game,
+    theme,
+    baseColorAttributes: baseColor ? ` data-custom-color style="--base-color: ${baseColor}"` : '',
+    colorScheme: theme === 'ribbon' ? 'dark' : 'light',
     title: escapeHtml(title),
     description: escapeHtml(description),
-    themeColor,
+    themeColor: baseColor ?? themes[theme].color,
     headAssets: `<link rel="stylesheet" href="${up}style.css">\n  <script defer src="${up}zip.min.js"></script>\n  <script type="module" src="${up}app.js"></script>`,
     bodyAssets: '',
     // A game whose image should stay behind the consent screen is built without preview images.
@@ -175,7 +178,6 @@ export async function build(filename, { warn = () => {}, offline = false } = {})
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(distributionVersion)) {
     throw new Error('distribution-version.txt に m.n.p 形式のバージョン番号を記載してください。');
   }
-  const themeColor = config.baseColor ?? themes[config.theme].color;
   const outputName = offline ? 'download' : 'dist';
   const output = path.join(directory, outputName);
   const lockPath = path.join(directory, '.build.lock');
@@ -221,14 +223,15 @@ export async function build(filename, { warn = () => {}, offline = false } = {})
       if (!offline) files.push(() => sharp(first).resize({ width: 192, height: 192, fit: 'cover', position: sharp.strategy.attention })
         .webp({ quality: 80 }).toFile(path.join(staging, 'images', `${game.id}-thumb.webp`)));
       pages.push({
-        folder: config.menu ? `${game.id}/` : '', game: game.id, title: game.title, image: first, themeColor: game.baseColor ?? themeColor,
+        folder: config.menu ? `${game.id}/` : '', game: game.id, title: game.title, image: first,
+        baseColor: game.baseColor ?? config.baseColor,
         description: `${games[game.game].rules}クリアするとイラストが変わります。`,
       });
       manifestGames.push({ ...game, stages });
     }
     if (config.menu) {
       pages.unshift({
-        folder: '', game: '', title: config.title, image: pages[0].image, themeColor,
+        folder: '', game: '', title: config.title, image: pages[0].image, baseColor: config.baseColor,
         description: `${config.games.map(game => game.title).join('、')}を遊べます。クリアするとイラストが変わります。`,
       });
     }
@@ -238,7 +241,7 @@ export async function build(filename, { warn = () => {}, offline = false } = {})
     const assetWrites = files.map(write => write());
     const results = await Promise.allSettled(offline ? assetWrites : [
       ...assetWrites,
-      ...pages.map(page => writePage(staging, { ...page, publicUrl, linkPreview })),
+      ...pages.map(page => writePage(staging, { ...page, theme: config.theme, publicUrl, linkPreview })),
       ...[...common, ...kinds.map(kind => `${kind}.js`), ...(kinds.includes('territory') ? ['territory-model.js'] : []),
         ...(kinds.includes('shooter') ? ['shooter-patterns.js'] : [])].map(file =>
         copyFile(path.join(root, 'src', file), path.join(staging, file))),
