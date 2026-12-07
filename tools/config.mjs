@@ -241,7 +241,8 @@ for (const kind of puzzleGames) parsers[kind] = value => {
 const stageSelects = { sequence: true, free: true };
 // Folder names the build uses beside the per-game pages.
 const reservedIds = ['rewards', 'enemies', 'images'];
-const sharedFields = ['title', 'theme', 'baseColor', 'enemyPack', 'credits', 'author', 'links', 'illustrationCopyright', 'shareText', 'url', 'sound', 'consent', 'allowSave', 'linkPreview', 'showGallery', 'showProgressBadges', 'announcements', 'announcementPosition'];
+const menuPositions = { top: true, bottom: true };
+const sharedFields = ['title', 'theme', 'baseColor', 'enemyPack', 'credits', 'author', 'links', 'illustrationCopyright', 'shareText', 'url', 'sound', 'consent', 'allowSave', 'linkPreview', 'showGallery', 'galleryPosition', 'showProgressBadges', 'announcements', 'announcementPosition'];
 const gameFields = ['game', 'title', 'baseColor', 'enemyPack', 'images', 'stages', 'stageSelect', 'settings', 'illustrationCopyright', 'shareText', 'questionSets'];
 
 // One entry per stage of the raw JSON: where its images are and which object holds its own settings.
@@ -392,9 +393,10 @@ export async function readConfig(filename) {
       // A single game opens directly. Several games get a page to choose from and a page each.
       menu: !single,
       ...(flag(raw.showGallery, 'showGallery', false) && { showGallery: true }),
+      ...(raw.galleryPosition !== undefined && { galleryPosition: pick(raw.galleryPosition, 'galleryPosition', menuPositions) }),
       ...(flag(raw.showProgressBadges, 'showProgressBadges', false) && { showProgressBadges: true }),
       ...(raw.announcements !== undefined && { announcements: parseAnnouncements(raw.announcements) }),
-      ...(raw.announcementPosition !== undefined && { announcementPosition: pick(raw.announcementPosition, 'announcementPosition', { top: true, bottom: true }) }),
+      ...(raw.announcementPosition !== undefined && { announcementPosition: pick(raw.announcementPosition, 'announcementPosition', menuPositions) }),
       ...(raw.author !== undefined && { author: parseAuthor(raw.author) }),
       ...(raw.links !== undefined && { links: parseLinks(raw.links) }),
       ...(flag(raw.sound, 'sound', true) === false && { sound: false }),

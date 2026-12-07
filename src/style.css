@@ -285,8 +285,7 @@ h1, h2, p, figure { margin: 0; }
   position: absolute; top: 5px; right: 7px; min-width: 22px; padding: 3px 5px; border-radius: 12px;
   color: var(--button-text); background: var(--accent); text-align: center; font: 750 10px/1.2 var(--mono);
 }
-.menu-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.menu-actions > * { flex: 1 1 auto; }
+.menu-actions { display: grid; gap: 8px; }
 .announcements, .reward-gallery { display: grid; gap: 10px; }
 .announcement, .reward-tile { border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--card); box-shadow: var(--lift); }
 .announcement { display: grid; gap: 4px; padding: 14px; }

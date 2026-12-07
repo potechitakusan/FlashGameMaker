@@ -377,9 +377,11 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
   function menuActions(position) {
     if (game && manifest.menu) return null;
     const defaultPosition = manifest.menu ? 'top' : 'bottom';
+    const galleryPosition = manifest.galleryPosition ?? defaultPosition;
+    const newsPosition = manifest.announcementPosition ?? defaultPosition;
     const row = el('div', 'menu-actions');
-    if (manifest.showGallery && position === defaultPosition) row.append(button('secondary', '取得済み画像ギャラリー', showRewardGallery));
-    if (announcements.length && position === (manifest.announcementPosition ?? defaultPosition)) row.append(button('secondary', 'お知らせ', showAnnouncements));
+    if (manifest.showGallery && position === galleryPosition) row.append(button('secondary', '取得済み画像ギャラリー', showRewardGallery));
+    if (announcements.length && position === newsPosition) row.append(button('secondary', 'お知らせ', showAnnouncements));
     return row.childElementCount ? row : null;
   }
 
