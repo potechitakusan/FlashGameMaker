@@ -13,6 +13,20 @@
 | 選択式クイズ | [<img src="captures/quiz-tide.webp" width="170" alt="選択式クイズ・潮風">](captures/quiz-tide.webp) | [<img src="captures/quiz-paper.webp" width="170" alt="選択式クイズ・紙灯り">](captures/quiz-paper.webp) | [<img src="captures/quiz-ribbon.webp" width="170" alt="選択式クイズ・黒薔薇リボン">](captures/quiz-ribbon.webp) |
 | スピードジグソー | [<img src="captures/jigsaw-tide.webp" width="170" alt="スピードジグソー・潮風">](captures/jigsaw-tide.webp) | [<img src="captures/jigsaw-paper.webp" width="170" alt="スピードジグソー・紙灯り">](captures/jigsaw-paper.webp) | [<img src="captures/jigsaw-ribbon.webp" width="170" alt="スピードジグソー・黒薔薇リボン・残り2秒のヒント">](captures/jigsaw-ribbon.webp) |
 
+追加パズルは、潮風でレベル1、紙灯りでレベル2、黒薔薇リボンでレベル3を撮影しました。どの難易度でも3テーマから選べます。
+
+| ゲーム | 潮風・レベル1 | 紙灯り・レベル2 | 黒薔薇リボン・レベル3 |
+| --- | --- | --- | --- |
+| 波紋チェーン | [<img src="captures/ripple-chain-tide.webp" width="170" alt="波紋チェーン・潮風">](captures/ripple-chain-tide.webp) | [<img src="captures/ripple-chain-paper.webp" width="170" alt="波紋チェーン・紙灯り">](captures/ripple-chain-paper.webp) | [<img src="captures/ripple-chain-ribbon.webp" width="170" alt="波紋チェーン・黒薔薇リボン">](captures/ripple-chain-ribbon.webp) |
+| ジュエルポップ | [<img src="captures/jewel-pop-tide.webp" width="170" alt="ジュエルポップ・潮風">](captures/jewel-pop-tide.webp) | [<img src="captures/jewel-pop-paper.webp" width="170" alt="ジュエルポップ・紙灯り">](captures/jewel-pop-paper.webp) | [<img src="captures/jewel-pop-ribbon.webp" width="170" alt="ジュエルポップ・黒薔薇リボン">](captures/jewel-pop-ribbon.webp) |
+| カラーソート | [<img src="captures/color-sort-tide.webp" width="170" alt="カラーソート・潮風">](captures/color-sort-tide.webp) | [<img src="captures/color-sort-paper.webp" width="170" alt="カラーソート・紙灯り">](captures/color-sort-paper.webp) | [<img src="captures/color-sort-ribbon.webp" width="170" alt="カラーソート・黒薔薇リボン">](captures/color-sort-ribbon.webp) |
+| くるくるピース合わせ | [<img src="captures/rotate-tiles-tide.webp" width="170" alt="くるくるピース合わせ・潮風">](captures/rotate-tiles-tide.webp) | [<img src="captures/rotate-tiles-paper.webp" width="170" alt="くるくるピース合わせ・紙灯り">](captures/rotate-tiles-paper.webp) | [<img src="captures/rotate-tiles-ribbon.webp" width="170" alt="くるくるピース合わせ・黒薔薇リボン">](captures/rotate-tiles-ribbon.webp) |
+| 文字打ち・日本語版 | [<img src="captures/vowel-ja-tide.webp" width="170" alt="文字打ち・日本語版・潮風">](captures/vowel-ja-tide.webp) | [<img src="captures/vowel-ja-paper.webp" width="170" alt="文字打ち・日本語版・紙灯り">](captures/vowel-ja-paper.webp) | [<img src="captures/vowel-ja-ribbon.webp" width="170" alt="文字打ち・日本語版・黒薔薇リボン">](captures/vowel-ja-ribbon.webp) |
+| 文字打ち・英語版 | [<img src="captures/vowel-en-tide.webp" width="170" alt="文字打ち・英語版・潮風">](captures/vowel-en-tide.webp) | [<img src="captures/vowel-en-paper.webp" width="170" alt="文字打ち・英語版・紙灯り">](captures/vowel-en-paper.webp) | [<img src="captures/vowel-en-ribbon.webp" width="170" alt="文字打ち・英語版・黒薔薇リボン">](captures/vowel-en-ribbon.webp) |
+| カラーコード | [<img src="captures/color-code-tide.webp" width="170" alt="カラーコード・潮風">](captures/color-code-tide.webp) | [<img src="captures/color-code-paper.webp" width="170" alt="カラーコード・紙灯り">](captures/color-code-paper.webp) | [<img src="captures/color-code-ribbon.webp" width="170" alt="カラーコード・黒薔薇リボン">](captures/color-code-ribbon.webp) |
+| ぴったり合計タップ | [<img src="captures/sum-tap-tide.webp" width="170" alt="ぴったり合計タップ・潮風">](captures/sum-tap-tide.webp) | [<img src="captures/sum-tap-paper.webp" width="170" alt="ぴったり合計タップ・紙灯り">](captures/sum-tap-paper.webp) | [<img src="captures/sum-tap-ribbon.webp" width="170" alt="ぴったり合計タップ・黒薔薇リボン">](captures/sum-tap-ribbon.webp) |
+| レーザー反射パズル | [<img src="captures/laser-mirror-tide.webp" width="170" alt="レーザー反射パズル・潮風">](captures/laser-mirror-tide.webp) | [<img src="captures/laser-mirror-paper.webp" width="170" alt="レーザー反射パズル・紙灯り">](captures/laser-mirror-paper.webp) | [<img src="captures/laser-mirror-ribbon.webp" width="170" alt="レーザー反射パズル・黒薔薇リボン">](captures/laser-mirror-ribbon.webp) |
+
 ## 開始画面と結果画面
 
 | 潮風の開始画面 | 紙灯りの開始画面 | 黒薔薇リボンの開始画面 | クリア画面 |

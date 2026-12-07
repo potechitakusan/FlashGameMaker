@@ -29,7 +29,9 @@ export async function writeDownloads(staging, manifest, seals, credits) {
       bundled.set(game.game, result.outputFiles[0].text);
     }
     const usesEnemyPack = games[game.game].usesEnemyPack;
+    const usesLaserPieces = game.game === 'laser-mirror';
     const assetFiles = [`images/${game.id}-ambient.webp`, ...game.stages.map(stage => stage.base).filter(Boolean),
+      ...(usesLaserPieces ? ['images/laser-pieces.webp'] : []),
       ...(usesEnemyPack ? ['scout', 'heavy', 'mid', 'boss'].map(role => `enemies/${game.enemyPack}/${role}.webp`) : [])];
     const archiveIds = game.stages.flatMap(({ regions }, index) => {
       const prefix = `${game.id}-s${index + 1}`;
@@ -41,7 +43,7 @@ export async function writeDownloads(staging, manifest, seals, credits) {
       manifest: { ...manifest, menu: false, title: game.title, games: [game] }, assets, archives,
       seals: seals.map(part => Object.fromEntries(archiveIds.map(id => [id, part[id]]))),
     }).replaceAll('<', '\\u003c');
-    const info = [license, zipLicense, usesEnemyPack && assetNotice, credits].filter(Boolean).join('\n\n').replaceAll('--', '- -');
+    const info = [license, zipLicense, (usesEnemyPack || usesLaserPieces) && assetNotice, credits].filter(Boolean).join('\n\n').replaceAll('--', '- -');
     const baseColor = game.baseColor ?? manifest.baseColor;
     const values = {
       game: game.id, theme, title: escapeHtml(game.title), themeColor: baseColor ?? themes[theme].color,

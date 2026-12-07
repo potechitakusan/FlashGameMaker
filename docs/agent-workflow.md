@@ -36,7 +36,7 @@ npm run game -- serve work/<id>/dist
 
 | 項目 | 意味 |
 | --- | --- |
-| `game` | `blocks`、`territory`、`shooter`、`quiz`、`breaker`、`jigsaw`。`game` か `games` のどちらか一方が必須。 |
+| `game` | 下表のゲームIDを指定します。`game` か `games` のどちらか一方が必須です。 |
 | `games` | 1回の配布に入れるシリーズの配列（1〜20件）。下の「1回の配布に複数のゲームを入れる」を参照。 |
 | `title` | 表示するタイトル。省略するとゲーム種別の名前。`games` を使うときはトップページの見出しで、省略すると「ミニゲーム集」。 |
 | `theme` | `tide`、`paper`、`ribbon`。既定値は `tide`。 |
@@ -68,10 +68,13 @@ npm run game -- serve work/<id>/dist
 | `quiz` | `questions` または `questionSet` で出題元を指定。`count` は1プレイの出題数で既定は最大5問、`rate: 60`。`rate` の代わりに `minimumCorrect` を指定可能。 |
 | `breaker` | `targetPercent: 80`、`lives: 3`、`ballSpeed: 250`、`toughRows: 2`、`paddleWidth: 78`、`paddleSide: "bottom"`。`paddleSide: "top"` でバーを上に置く。 |
 | `jigsaw` | 基本画像と報酬画像で作成できます。4列×6段、7秒、タイムアウト5回のルールで動きます。 |
+| `ripple-chain`、`jewel-pop`、`color-sort`、`rotate-tiles` | 波紋チェーン、ジュエルポップ、カラーソート、くるくるピース合わせ。基本画像と報酬画像を指定し、`settings.level` を1〜3から選べます（既定1）。 |
+| `vowel-ja`、`vowel-en` | 内蔵辞書を使う文字打ち。`rounds` は1〜12（既定3）、`lives` は1〜9（既定3）。`timeLimitSec` は3〜60秒で、レベル1の既定は日本語7秒・英語10秒です。レベル2・3は日本語が一律10秒、英語は最低15秒で、それより長い指定は有効です。英語の `defaultOrder` は `aiueo`（既定）か `aeiou` です。 |
+| `color-code`、`sum-tap`、`laser-mirror` | カラーコード、ぴったり合計タップ、レーザー反射パズル。基本画像と報酬画像を指定し、`settings.level` を1〜3から選べます（既定1）。 |
 
 陣取りの `mask` は、画像の左上が `[0, 0]`、右下が `[1, 1]` のポリゴンです。例は `[[0.35,0.12],[0.66,0.12],[0.84,0.9],[0.18,0.9]]` です。実際のキャラクターに合わせて調整してください。クイズの `questions` は `text`、2〜4個の `choices`、正しい選択肢の位置 `answer` を持つ配列です。`answer` は先頭が `0` です。
 
-スピードジグソー以外は `settings.randomRule` で、プレイ開始時に1つのルールを抽選するかを指定できます。省略時は2ステージ目から有効です。シューティングとブロック崩しの `settings.highlightTiles` には、クリアまで保留する報酬タイルの番号を並べます。タイルは6列×8行で、左上が `0`、右上が `5`、右下が `47` です。
+落ちもの、陣取り、シューティング、クイズ、ブロック崩しは `settings.randomRule` で、プレイ開始時に1つのルールを抽選するかを指定できます。省略時は2ステージ目から有効です。シューティングとブロック崩しの `settings.highlightTiles` には、クリアまで保留する報酬タイルの番号を並べます。タイルは6列×8行で、左上が `0`、右上が `5`、右下が `47` です。
 
 ## 画面の基本色を変える
 

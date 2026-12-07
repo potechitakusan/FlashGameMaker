@@ -551,7 +551,9 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     pauseButton.hidden = false;
     let paused = false;
     const isRunning = () => !paused && !document.hidden && !signal.aborted;
-    const vault = parts(openReward, signal, `${game.id}-s${level + 1}`);
+    const prefix = `${game.id}-s${level + 1}`;
+    const openPiece = (index, lifetime = signal) => openReward(`${prefix}-part-${index}`, lifetime);
+    const vault = parts(openPiece, signal);
     // Each stage has its own picture size, tiles, and difficulty settings.
     const stage = stages[level];
     const { settings, rule } = roundSettings(game.game, level, stage.settings);
@@ -577,7 +579,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
       finish(won, score, { ...details, seconds: activeMs / 1000 });
     };
     const setPaused = mount({ config: stageConfig, area, status, signal, isRunning, palette: getPalette(), level, baseUrl: currentBase, assetUrl: at,
-      makeGallery: () => gallery(stageConfig, vault, signal, currentBase), openPart: vault, quizStorage, finish: complete });
+      makeGallery: (lifetime = signal) => gallery(stageConfig, openPiece, lifetime, currentBase), openPart: vault, quizStorage, finish: complete });
     pause = value => {
       paused = value;
       track();
@@ -709,11 +711,11 @@ function baseImage(width, height, source) {
 }
 
 // Opens the encrypted tiles of one stage and releases their object URLs when the round ends.
-function parts(openReward, signal, prefix) {
+function parts(openPiece, signal) {
   const urls = [];
   signal.addEventListener('abort', () => urls.forEach(URL.revokeObjectURL), { once: true });
   return async index => {
-    const blob = await openReward(`${prefix}-part-${index}`, signal);
+    const blob = await openPiece(index);
     if (signal.aborted) return null;
     const url = URL.createObjectURL(blob);
     urls.push(url);
@@ -750,8 +752,8 @@ function gallery({ width, height, regions = [] }, load, signal, source) {
     failed.delete(index);
     retry.hidden = !failed.size;
     try {
-      const url = await load(index);
-      if (!url) return;
+      const blob = await load(index, signal);
+      if (signal.aborted) return;
       const region = regions[index];
       const tile = el('img', 'piece');
       tile.alt = '';
@@ -760,8 +762,13 @@ function gallery({ width, height, regions = [] }, load, signal, source) {
         const total = key === 'width' || key === 'left' ? width : height;
         tile.style[key] = `${(100 * amount) / total}%`;
       }
-      tile.src = url;
-      frame.append(tile);
+      // WebKit may still be opening this URL when the player finishes a round.
+      const url = URL.createObjectURL(blob);
+      try {
+        tile.src = url;
+        await tile.decode();
+        if (!signal.aborted) frame.append(tile);
+      } finally { URL.revokeObjectURL(url); }
     } catch {
       if (signal.aborted) return;
       pending.delete(index);

@@ -1,7 +1,7 @@
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { games, themes, enemyPacks, tileCount } from '../src/catalog.js';
+import { games, themes, enemyPacks, tileCount, puzzleGames } from '../src/catalog.js';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const work = path.join(root, 'work');
@@ -224,6 +224,20 @@ function parseJigsaw(value) {
 }
 
 const parsers = { blocks: parseBlocks, territory: parseTerritory, shooter: parseShooter, quiz: parseQuiz, breaker: parseBreaker, jigsaw: parseJigsaw };
+for (const kind of puzzleGames) parsers[kind] = value => {
+  const vowel = kind.startsWith('vowel-');
+  const english = kind === 'vowel-en';
+  allowed(value, 'settings', ['level', ...(vowel ? ['rounds', 'timeLimitSec', 'lives'] : []), ...(english ? ['defaultOrder'] : [])]);
+  const settings = { level: number(value.level ?? 1, 'level', 1, 3) };
+  if (vowel) {
+    settings.rounds = number(value.rounds ?? 3, 'rounds', 1, 12);
+    const seconds = number(value.timeLimitSec ?? (english ? 10 : 7), 'timeLimitSec', 3, 60);
+    settings.timeLimitSec = settings.level === 1 ? seconds : english ? Math.max(15, seconds) : 10;
+    settings.lives = number(value.lives ?? 3, 'lives', 1, 9);
+  }
+  if (english) settings.defaultOrder = pick(value.defaultOrder ?? 'aiueo', 'defaultOrder', { aeiou: true, aiueo: true });
+  return settings;
+};
 const stageSelects = { sequence: true, free: true };
 // Folder names the build uses beside the per-game pages.
 const reservedIds = ['rewards', 'enemies', 'images'];

@@ -12,6 +12,7 @@ import { clearLines, softLanding } from '../src/blocks.js';
 import { bounce, breakGoal } from '../src/breaker.js';
 import { consentTextParts } from '../src/game-ui.js';
 import { dealJigsaw } from '../src/jigsaw.js';
+import { puzzleGames } from '../src/catalog.js';
 import { pickQuestions, quizProgress, quizWon } from '../src/quiz.js';
 import { tileCap } from '../src/shooter.js';
 import { bossPattern, formations, makeEnemy, placeEnemy, shieldClosed } from '../src/shooter-patterns.js';
@@ -226,6 +227,42 @@ async function project(t) {
   return { directory, file, save };
 }
 
+test('vowel stage timers respect language, level and longer English overrides', async t => {
+  const { file, save } = await project(t);
+  for (const [game, expected] of [['vowel-ja', [7, 10, 10, 10, 10, 22]], ['vowel-en', [10, 15, 15, 15, 22, 22]]]) {
+    const stages = [{ level: 1 }, { level: 2 }, { level: 3 }, { level: 2, timeLimitSec: 6 },
+      { level: 3, timeLimitSec: 22 }, { level: 1, timeLimitSec: 22 }];
+    await save({ game, images: undefined, stages: stages.map((settings, i) => ({
+      ...(i === 0 && { base: 'base.png' }), reward: 'reward.png', settings,
+    })) });
+    const { config } = await readConfig(file);
+    assert.deepEqual(config.games[0].stages.map(stage => stage.settings.timeLimitSec), expected);
+  }
+});
+
+test('rotating pieces cover an inherited picture exactly at every level and lock uniform regions', async t => {
+  const { file, save } = await project(t);
+  await save({ game: 'rotate-tiles', images: undefined, stages: [1, 2, 3].map(level => ({
+    ...(level === 1 && { base: 'base.png' }), reward: 'reward.png', settings: { level },
+  })) });
+  const output = await build(file);
+  const { games: [game] } = JSON.parse(await readFile(path.join(output, 'game.json')));
+  for (const [i, stage] of game.stages.entries()) {
+    assert.equal(Boolean(stage.base), i === 0);
+    assert.equal(stage.fixedTiles.length, [12, 20, 24][i]);
+    const pixels = new Uint8Array(stage.width * stage.height);
+    for (const { left, top, width, height } of stage.regions) {
+      for (let y = top; y < top + height; y++) for (let x = left; x < left + width; x++) pixels[y * stage.width + x]++;
+    }
+    assert.ok(pixels.every(value => value === 1));
+  }
+  for (const [kind, options] of [['jewel-pop', { level: 4 }], ['vowel-ja', { timeLimitSec: 2 }],
+    ['vowel-en', { defaultOrder: 'abc' }], ['rotate-tiles', { rounds: 2 }]]) {
+    await save({ game: kind, settings: options });
+    await assert.rejects(readConfig(file));
+  }
+});
+
 test('each game builds with its selected theme and enemy pack, with encrypted reward files', async t => {
   const { directory, file, save } = await project(t);
   const samples = {
@@ -235,6 +272,7 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
     quiz: { questions: [{ text: '確認用', choices: ['A', 'B'], answer: 0 }] },
     breaker: { lives: 5 },
     jigsaw: {},
+    ...Object.fromEntries(puzzleGames.map(kind => [kind, {}])),
   };
   const page = { title: '<月> & "星"', author: 'テスト作者', links: [{ label: '作品集', url: 'https://example.com/works' }], url: 'https://example.com/play' };
   for (const [game, settings] of Object.entries(samples)) {
@@ -251,7 +289,9 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
     assert.equal(manifest.theme, 'ribbon');
     assert.equal(entry.enemyPack, 'paper');
     const filenames = await readdir(output);
-    assert.deepEqual(await readdir(path.join(output, 'images')), [`${game}-ambient.webp`, `${game}-s1.webp`, `${game}-thumb.webp`]);
+    const images = [`${game}-ambient.webp`, `${game}-s1.webp`, `${game}-thumb.webp`];
+    if (game === 'laser-mirror') images.push('laser-pieces.webp');
+    assert.deepEqual((await readdir(path.join(output, 'images'))).sort(), images.sort());
     assert.equal(stage.base, `images/${game}-s1.webp`);
     assert.deepEqual(manifest.author, { name: 'テスト作者' });
     assert.equal(manifest.links[0].url, 'https://example.com/works');
@@ -272,6 +312,11 @@ test('each game builds with its selected theme and enemy pack, with encrypted re
     assert.match(manifest.consentKey, /^[0-9a-f]{12}$/);
     if (['territory', 'shooter', 'breaker'].includes(game)) assert.equal(stage.regions.length, 48);
     if (game === 'breaker') assert.equal(stage.settings.paddleSide, 'bottom');
+    if (puzzleGames.includes(game)) {
+      assert.equal(stage.settings.level, 1);
+      assert.equal(stage.regions.length, game === 'jewel-pop' ? 48 : game === 'rotate-tiles' ? 12 : 24);
+      if (game === 'rotate-tiles') assert.equal(stage.fixedTiles.length, 12);
+    }
     if (game === 'jigsaw') {
       const tileWidth = stage.width / 4;
       const tileHeight = stage.height / 6;

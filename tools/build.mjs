@@ -4,7 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import { isInside, localWorkPath, rawStages, readConfig, root } from './config.mjs';
-import { games, jigsawColumns, jigsawRows, themes, tileColumns, tileRows } from '../src/catalog.js';
+import { games, jigsawColumns, jigsawRows, themes, tileColumns, tileRows, puzzleGames, rotationGrid } from '../src/catalog.js';
 import { boardDimensions, makeBoard } from '../src/territory-model.js';
 import { writeDownloads } from './download.mjs';
 
@@ -13,6 +13,7 @@ const common = ['style.css', 'app.js', 'game-ui.js', 'vault.js', 'catalog.js', '
 const input = file => sharp(file, { limitInputPixels: 30_000_000 });
 const tileGrid = [tileColumns, tileRows];
 const rewardGrids = { territory: tileGrid, shooter: tileGrid, breaker: tileGrid, jigsaw: [jigsawColumns, jigsawRows] };
+for (const game of puzzleGames) rewardGrids[game] = game === 'jewel-pop' ? tileGrid : [4, 6];
 
 // Sizes every stage of one game. A stage with its own base takes its size from that image;
 // a stage without one starts from the previous reward and keeps that stage's size.
@@ -102,15 +103,12 @@ function partition(game, settings, { width, height }) {
     });
   }
   if (rewardGrids[game]) {
-    const [columns, rows] = rewardGrids[game];
-    const tileWidth = width / columns;
-    const tileHeight = height / rows;
-    return Array.from({ length: columns * rows }, (_, index) => ({
-      left: (index % columns) * tileWidth,
-      top: Math.floor(index / columns) * tileHeight,
-      width: tileWidth,
-      height: tileHeight,
-    }));
+    const [columns, rows] = game === 'rotate-tiles' ? rotationGrid(settings.level) : rewardGrids[game];
+    return Array.from({ length: columns * rows }, (_, index) => {
+      const x = index % columns, y = Math.floor(index / columns);
+      const left = Math.round(x * width / columns), top = Math.round(y * height / rows);
+      return { left, top, width: Math.round((x + 1) * width / columns) - left, height: Math.round((y + 1) * height / rows) - top };
+    });
   }
   return [];
 }
@@ -159,8 +157,8 @@ async function move(from, to) {
   for (let attempt = 0; ; attempt++) {
     try { return await rename(from, to); }
     catch (error) {
-      if (attempt >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-      await new Promise(resolve => setTimeout(resolve, 40 * (attempt + 1)));
+      if (attempt >= 32 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, Math.min(1000, 60 * (attempt + 1))));
     }
   }
 }
@@ -204,7 +202,7 @@ export async function build(filename, { warn = () => {}, offline = false } = {})
       const label = config.menu ? `${game.id}: ` : '';
       const images = await normalize(imagePaths[index], label, rewardGrids[game.game]);
       images.warnings.forEach(warn);
-      const stages = game.stages.map(({ settings }, number) => {
+      const stages = await Promise.all(game.stages.map(async ({ settings }, number) => {
         const image = images.stages[number];
         if (game.game === 'territory') validateMask(settings, image, config.menu || game.stages.length > 1 ? `${label}ステージ${number + 1}: ` : '');
         const regions = partition(game.game, settings, image);
@@ -214,8 +212,18 @@ export async function build(filename, { warn = () => {}, offline = false } = {})
         if (base) files.push(() => writeFile(path.join(staging, base), image.base));
         // The ordered question bank defines the meaning of each stored answer number.
         const quizBank = game.game === 'quiz' && createHash('sha256').update(JSON.stringify(settings.questions)).digest('hex').slice(0, 16);
-        return { width: image.width, height: image.height, ...(base && { base }), regions, settings, ...(quizBank && { quizBank }) };
-      });
+        let fixedTiles;
+        if (game.game === 'rotate-tiles') {
+          // Measure the starting illustration, including an inherited reward on later stages.
+          const flat = await Promise.all(regions.map(async region => {
+            const sample = await sharp(image.start).extract(region).resize(24, 24, { fit: 'fill' }).png().toBuffer();
+            const { channels } = await sharp(sample).stats();
+            return channels.slice(0, 3).every(channel => channel.stdev < 6);
+          }));
+          fixedTiles = regions.map((_, i) => i).filter(i => flat[i]);
+        }
+        return { width: image.width, height: image.height, ...(base && { base }), regions, settings, ...(fixedTiles && { fixedTiles }), ...(quizBank && { quizBank }) };
+      }));
       const first = images.stages[0].base;
       files.push(
         () => sharp(first).resize({ width: 48 }).blur(2.5).webp({ quality: 70 }).toFile(path.join(staging, 'images', `${game.id}-ambient.webp`)),
@@ -238,12 +246,16 @@ export async function build(filename, { warn = () => {}, offline = false } = {})
     const dictionaries = await writeRewards(staging, sealed, offline);
     const manifest = { ...config, id, consentKey, distributionVersion, games: manifestGames };
     const kinds = [...new Set(config.games.map(game => game.game))];
+    const usesLaserPieces = kinds.includes('laser-mirror');
+    if (usesLaserPieces) files.push(() => copyFile(path.join(root, 'assets', 'laser-pieces.webp'), path.join(staging, 'images', 'laser-pieces.webp')));
     const assetWrites = files.map(write => write());
     const results = await Promise.allSettled(offline ? assetWrites : [
       ...assetWrites,
       ...pages.map(page => writePage(staging, { ...page, theme: config.theme, publicUrl, linkPreview })),
       ...[...common, ...kinds.map(kind => `${kind}.js`), ...(kinds.includes('territory') ? ['territory-model.js'] : []),
-        ...(kinds.includes('shooter') ? ['shooter-patterns.js'] : [])].map(file =>
+        ...(kinds.includes('shooter') ? ['shooter-patterns.js'] : []),
+        ...(kinds.some(kind => puzzleGames.includes(kind)) ? ['puzzle-ui.js'] : []),
+        ...(kinds.some(kind => kind.startsWith('vowel-')) ? ['vowels.js'] : [])].map(file =>
         copyFile(path.join(root, 'src', file), path.join(staging, file))),
       copyFile(path.join(root, 'LICENSE'), path.join(staging, 'LICENSE')),
       copyFile(path.join(zipDir, 'LICENSE'), path.join(staging, 'zip.js-LICENSE')),
@@ -259,7 +271,7 @@ export async function build(filename, { warn = () => {}, offline = false } = {})
         path.join(root, 'assets', 'enemies', pack, `${role}.webp`), path.join(staging, 'enemies', pack, `${role}.webp`),
       )));
     }
-    if (!offline && packs.length) await copyFile(path.join(root, 'assets', 'NOTICE.md'), path.join(staging, 'ASSETS.md'));
+    if (!offline && (packs.length || usesLaserPieces)) await copyFile(path.join(root, 'assets', 'NOTICE.md'), path.join(staging, 'ASSETS.md'));
     if (!offline && credits) await writeFile(path.join(staging, 'CREDITS.txt'), `${credits}\n`);
     const finished = offline ? await writeDownloads(staging, manifest, dictionaries, credits) : staging;
     // The previous build stays beside the new files until the new directory is in place.
