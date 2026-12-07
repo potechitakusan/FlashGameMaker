@@ -59,6 +59,7 @@ npm run game -- serve work/<id>/dist
 | `showGallery` | `true` でトップに「取得済み画像ギャラリー」を表示。既定は `false`。 |
 | `showProgressBadges` | `true` で Cloudflare版のシリーズ選択カードに進捗バッジを表示。既定は `false`。 |
 | `announcements` | `{ "title": "…", "date": "YYYY-MM-DD", "text": "…" }` の配列。1件以上あると「お知らせ」を表示。 |
+| `announcementPosition` | 「お知らせ」ボタンの位置。`top` でゲーム一覧の上、`bottom` で下。単体ゲームの開始画面では `top` で基本画像の上、`bottom` で開始ボタンの下。 |
 
 | ゲーム | `settings` のキーと既定値 |
 | --- | --- |
@@ -181,8 +182,10 @@ npm run game -- serve work/<id>/dist
 - `showGallery: true` で「取得済み画像ギャラリー」を表示します。クリアしたステージの報酬画像を一覧から拡大できます。ダウンロード版は開いているHTMLのシリーズの報酬を表示します。
 - `showProgressBadges: true` でシリーズ選択カードの右上に進捗を表示します。クリア数が0なら `New`、途中なら未クリアのステージ数、全クリアならバッジを非表示にします。1シリーズでカードを表示する場合も `games` を使います。
 - `announcements` に複数のお知らせを指定できます。`title` は32文字以内、`date` は実在する掲載日を `YYYY-MM-DD` で指定します。最新の掲載日が上に来ます。同じ掲載日のお知らせは設定順です。`text` で改行 `\n`、HTTP・HTTPSのURL、`[表示名](URL)` のリンクを使えます。
+- `game.json` の最上位に `announcementPosition` を指定します。省略時はゲーム一覧では上、単体ゲームの開始画面（ダウンロード版を含む）では下に表示します。
 
 ```json
+"announcementPosition": "bottom",
 "announcements": [
   { "title": "新シリーズを追加しました", "date": "2026-11-30", "text": "冬のジグソーを公開しました。\n[作品集](https://example.com/gallery)" }
 ]

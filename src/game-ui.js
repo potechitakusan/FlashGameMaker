@@ -366,7 +366,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
       }
       list.append(card);
     }
-    screen('menu', intro, menuActions(), list, credits());
+    screen('menu', intro, menuActions('top'), list, menuActions('bottom'), credits());
   }
 
   // Returning with the browser's Back button can restore the menu without reloading its scripts.
@@ -374,10 +374,12 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
     if (event.persisted && stage.dataset.screen === 'menu') showMenu();
   });
 
-  function menuActions() {
+  function menuActions(position) {
+    if (game && manifest.menu) return null;
+    const defaultPosition = manifest.menu ? 'top' : 'bottom';
     const row = el('div', 'menu-actions');
-    if (manifest.showGallery) row.append(button('secondary', '取得済み画像ギャラリー', showRewardGallery));
-    if (announcements.length) row.append(button('secondary', 'お知らせ', showAnnouncements));
+    if (manifest.showGallery && position === defaultPosition) row.append(button('secondary', '取得済み画像ギャラリー', showRewardGallery));
+    if (announcements.length && position === (manifest.announcementPosition ?? defaultPosition)) row.append(button('secondary', 'お知らせ', showAnnouncements));
     return row.childElementCount ? row : null;
   }
 
@@ -529,7 +531,7 @@ export async function run(manifest, { at, rootPath, readValue, writeValue, remov
         picker.append(chip);
       }
     }
-    screen('start', intro, art.figure, picker, note, begin, menuLink(), manifest.menu ? null : menuActions(), credits());
+    screen('start', intro, menuActions('top'), art.figure, picker, note, begin, menuLink(), menuActions('bottom'), credits());
     void choose(isOpen(level) ? level : nextStage());
   }
 

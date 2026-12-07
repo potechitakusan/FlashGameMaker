@@ -391,6 +391,7 @@ test('one distribution holds several games, each with its own stages, images, an
     baseColor: '#009FB7',
     showGallery: true,
     showProgressBadges: true,
+    announcementPosition: 'bottom',
     announcements: [
       { title: '公開', date: '2026-11-20', text: 'コレクションを公開しました。' },
       { title: '追加', date: '2026-11-30', text: '[案内](https://example.com/about)' },
@@ -429,6 +430,7 @@ test('one distribution holds several games, each with its own stages, images, an
   assert.equal(manifest.baseColor, collection.baseColor);
   assert.equal(manifest.showGallery, true);
   assert.equal(manifest.showProgressBadges, true);
+  assert.equal(manifest.announcementPosition, 'bottom');
   assert.deepEqual(manifest.announcements, [...collection.announcements].reverse());
   assert.deepEqual(manifest.games.map(game => game.id), ['blocks', 'border', 'quiz', 'fleet']);
   const [blocks, border, quiz, fleet] = manifest.games;
@@ -491,6 +493,7 @@ test('one distribution accepts twenty independently named series and validates t
   assert.equal(config.games.length, 20);
   assert.equal(config.showGallery, undefined);
   assert.equal(config.showProgressBadges, undefined);
+  assert.equal(config.announcementPosition, undefined);
   assert.equal(config.baseColor, undefined);
   const rejects = async (overrides, pattern) => {
     await save({ ...options, ...overrides });
@@ -498,6 +501,7 @@ test('one distribution accepts twenty independently named series and validates t
   };
   await rejects({ games: [...options.games, { ...options.games[0], id: 'puzzle-21' }] }, /1〜20件/);
   await rejects({ showGallery: 'true' }, /showGallery は true または false/);
+  await rejects({ announcementPosition: 'middle' }, /announcementPosition は top, bottom/);
   await rejects({ baseColor: 'cyan' }, /#RRGGBB/);
   const entry = { title: 'お知らせ', date: '2026-11-30', text: '本文' };
   await rejects({ announcements: [{ ...entry, title: 'あ'.repeat(33) }] }, /32文字以内/);
@@ -518,7 +522,7 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
     { game: 'jigsaw', images: { base: 'base.png', reward: 'reward.png' } },
     { id: 'breaker-top', game: 'breaker', settings: { paddleSide: 'top' }, images: { base: 'base.png', reward: 'reward.png' } },
   ];
-  await save({ images: undefined, games });
+  await save({ images: undefined, games, announcementPosition: 'top' });
   const online = await build(file);
   const before = await readFile(path.join(online, 'game.json'), 'utf8');
   const offline = await build(file, { offline: true });
@@ -535,6 +539,7 @@ test('offline builds produce isolated single HTML files without modifying Cloudf
   const quizHtml = await readFile(path.join(offline, 'game-exam.html'), 'utf8');
   assert.ok(quizHtml.includes('data-theme="tide" data-custom-color style="--base-color: #BA0075"'));
   assert.equal(quiz.manifest.menu, false);
+  assert.equal(quiz.manifest.announcementPosition, 'top');
   assert.equal(quiz.manifest.distributionVersion, JSON.parse(before).distributionVersion);
   assert.equal(quiz.manifest.games.length, 1);
   assert.equal(quiz.manifest.games[0].illustrationCopyright, illustrationCopyright);
