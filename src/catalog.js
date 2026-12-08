@@ -23,7 +23,7 @@ export const games = {
   'color-sort': { name: 'カラーソート', english: 'COLOR SORT', icon: '♧', rules: 'ボトルを2本選び、色水を注ぎます。空のボトルか同じ色の上に注いで、1本1色にそろえます。' },
   'rotate-tiles': { name: 'くるくるピース合わせ', english: 'TURNING TILES', icon: '⟳', rules: 'ピースを右に90度ずつ回して、見本の向きにそろえます。上下左右に4枚以上つながった組が固定されます。' },
   'vowel-ja': { name: '文字打ち・日本語版', english: 'KANA ORDER', icon: 'あ', rules: '5文字のかなを「あ・い・う・え・お」の母音順にタップ。同じ母音はどちらが先でも正解です。' },
-  'vowel-en': { name: '文字打ち・英語版', english: 'VOWEL ORDER', icon: 'A', rules: '各単語で最初に出てくる母音を見つけ、画面の母音順に5語をタップします。' },
+  'vowel-en': { name: '文字打ち・英語版', english: 'VOWEL ORDER', icon: 'A', rules: '各単語で最初に出てくる母音を見つけ、画面の母音順に5語をタップします。同じ母音はどちらが先でも正解です。' },
   'color-code': { name: 'カラーコード', english: 'COLOR CODE', icon: '◐', rules: 'RGBのバーでお題の色を再現します。1問7秒、3問の合計で100点を超えるとクリアです。' },
   'sum-tap': { name: 'ぴったり合計タップ', english: 'SUM TAP', icon: 'Σ', rules: '数字を選んでお題の合計を作ります。全8問中5問以上正解でクリア。選択途中はリセットできます。' },
   'laser-mirror': { name: 'レーザー反射パズル', english: 'MIRROR PATH', icon: '✧', rules: '鏡をタップして光を受光器に導きます。星のある面では両方の星を通り、レベル3ではワープも通ります。どちらのワープに入っても、もう片方から同じ向きに光が出ます。' },

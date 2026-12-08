@@ -87,7 +87,7 @@ export function mountVowels(ctx, english) {
     cards = deck.shift();
     used = new Set();
     view.prompt.textContent = english ? order.toUpperCase().split('').join(' → ') : 'あ → い → う → え → お';
-    view.note.textContent = message || (english && level > 1 ? '空欄に入る母音の順にタップ' : '母音の順にタップ・同じ母音は順不同');
+    view.note.textContent = message || (english && level > 1 ? '空欄に入る母音の順にタップ・同じ母音は順不同' : '母音の順にタップ・同じ母音は順不同');
     tiles = cards.map(({ word, vowel, gloss }, index) => {
       const tile = view.action(word, () => choose(index));
       if (english) {
